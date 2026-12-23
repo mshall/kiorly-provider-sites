@@ -1,0 +1,18 @@
+{
+  "name": "@kiorly/provider-sites-snapshot-server",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/server.js",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "build": "tsc -p tsconfig.build.json",
+    "start": "node dist/server.js"
+  },
+  "dependencies": {
+    "@kiorly/provider-sites-renderer": "0.0.0",
+    "@kiorly/provider-sites-revocation": "0.0.0",
+    "@kiorly/provider-sites-site-model": "0.0.0"
+  }
+}

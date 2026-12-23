@@ -44,9 +44,10 @@ jobs:
         with:
           node-version-file: .nvmrc
       - run: npm run lint
+      # Build once first: workspaces consume each other's dist (types and runtime), so typecheck and tests run on the built output.
+      - run: npm run build
       - run: npm run typecheck
       - run: npm test
-      - run: npm run build
 
   # F-10 (no marketplace import or database name) and F-12 (provider-sites side of the dependency direction), enforce mode.
   # The marketplace side of F-12 runs in the marketplace repo; together they give "no marketplace import either way".
