@@ -1,0 +1,6 @@
+title = "Kiorly gitleaks configuration"
+
+[extend]
+useDefault = true
+
+# Keep any allowlist narrow (test fixtures only) and justify every entry in the PR.

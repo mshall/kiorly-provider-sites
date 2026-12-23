@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "note": "No-copies ratchet. Counts only. Starts at 0 from the first commit; caps may only go down, and since they are 0 nothing may be copied in. Shared code lives in kiorly-ui-components, kiorly-backend-components and kiorly-contracts.",
+  "caps": {
+    "redundantLines": { "backend": 0, "ui": 0, "ci": 0, "prisma": 0 },
+    "families": { "backend": 0, "ui": 0, "ci": 0, "prisma": 0 },
+    "exportNamesIdentical": 0,
+    "nearDuplicateFunctions": 0,
+    "prismaSameNameModels": 0
+  },
+  "allowlist": [],
+  "allowlistMax": 0
+}
