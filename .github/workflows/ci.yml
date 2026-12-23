@@ -17,7 +17,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  CI_LIB_SHA: 92df0d964b8f6920ca9f81d1eb8b1217ae6f0ed0
+  CI_LIB_SHA: 188aee2a10a7c64911640b0588e8249472aed59a
 
 jobs:
   changes:
@@ -29,7 +29,7 @@ jobs:
       - uses: actions/checkout@v7
         with: { fetch-depth: 1, persist-credentials: false }
       - id: c
-        uses: mshall/kiorly-workspace/.github/actions/changes@92df0d964b8f6920ca9f81d1eb8b1217ae6f0ed0
+        uses: mshall/kiorly-workspace/.github/actions/changes@188aee2a10a7c64911640b0588e8249472aed59a
 
   # Cheap checks first, build once: lint, typecheck, tests, build in one cached setup (small repo; shard when a package needs it).
   test:
@@ -40,8 +40,8 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
-      - uses: mshall/kiorly-workspace/.github/actions/naming-gate@92df0d964b8f6920ca9f81d1eb8b1217ae6f0ed0
-      - uses: mshall/kiorly-workspace/.github/actions/setup-node-cached@92df0d964b8f6920ca9f81d1eb8b1217ae6f0ed0
+      - uses: mshall/kiorly-workspace/.github/actions/naming-gate@188aee2a10a7c64911640b0588e8249472aed59a
+      - uses: mshall/kiorly-workspace/.github/actions/setup-node-cached@188aee2a10a7c64911640b0588e8249472aed59a
         with:
           node-version-file: .nvmrc
       - run: npm run lint
@@ -72,12 +72,12 @@ jobs:
       - run: node "$KIORLY_CI_LIB/tools/fitness/boundary-checks.mjs" F-10 . --enforce
       - run: node "$KIORLY_CI_LIB/tools/fitness/boundary-checks.mjs" F-12 . --side provider-sites --enforce
       # No-copies ratchet: baseline caps are all 0 (.dup-watch.baseline.json); caps may only go down.
-      - uses: mshall/kiorly-workspace/.github/actions/dup-watch@92df0d964b8f6920ca9f81d1eb8b1217ae6f0ed0
+      - uses: mshall/kiorly-workspace/.github/actions/dup-watch@188aee2a10a7c64911640b0588e8249472aed59a
         with:
           name: kiorly-provider-sites
 
   gitleaks:
-    uses: mshall/kiorly-workspace/.github/workflows/kiorly-gitleaks.yml@92df0d964b8f6920ca9f81d1eb8b1217ae6f0ed0
+    uses: mshall/kiorly-workspace/.github/workflows/kiorly-gitleaks.yml@188aee2a10a7c64911640b0588e8249472aed59a
 
   # Mandatory CI baseline (ci-template/BASELINE.md in the workspace): this repo may not drift from it. Offline check of the workflow files and config.
   baseline:
@@ -87,7 +87,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
-      - uses: mshall/kiorly-workspace/.github/actions/ci-baseline@92df0d964b8f6920ca9f81d1eb8b1217ae6f0ed0
+      - uses: mshall/kiorly-workspace/.github/actions/ci-baseline@188aee2a10a7c64911640b0588e8249472aed59a
         with:
           mode: enforce
 
@@ -114,7 +114,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: mshall/kiorly-workspace/.github/actions/aggregate@92df0d964b8f6920ca9f81d1eb8b1217ae6f0ed0
+      - uses: mshall/kiorly-workspace/.github/actions/aggregate@188aee2a10a7c64911640b0588e8249472aed59a
         with:
           needs: ${{ toJSON(needs) }}
           docs-only: ${{ needs.changes.outputs.code != 'true' }}

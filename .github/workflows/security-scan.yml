@@ -12,4 +12,4 @@ permissions:
 
 jobs:
   scan:
-    uses: mshall/kiorly-workspace/.github/workflows/kiorly-security-scan.yml@92df0d964b8f6920ca9f81d1eb8b1217ae6f0ed0
+    uses: mshall/kiorly-workspace/.github/workflows/kiorly-security-scan.yml@188aee2a10a7c64911640b0588e8249472aed59a
