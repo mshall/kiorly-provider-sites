@@ -1,0 +1,113 @@
+# Kiorly fast pipeline, from the first commit (founder CI speed rule). Required check: `ci` (the aggregate).
+# The CI library is called by pinned SHA of mshall/kiorly-workspace (public); nothing is copied. To move the pin, change the SHA everywhere in this file in one PR.
+# Skip semantics: a job skipped because the change is docs-only passes; a job skipped for any other reason fails the aggregate.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+# Superseded PR runs are cancelled (same PR only). In-flight main runs are never cancelled.
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CI_LIB_SHA: 1c071248377dbca2eb3f45a72c88b499f89e965d
+
+jobs:
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.c.outputs.code }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { fetch-depth: 1, persist-credentials: false }
+      - id: c
+        uses: mshall/kiorly-workspace/.github/actions/changes@1c071248377dbca2eb3f45a72c88b499f89e965d
+
+  # Cheap checks first, build once: lint, typecheck, tests, build in one cached setup (small repo; shard when a package needs it).
+  test:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - uses: mshall/kiorly-workspace/.github/actions/setup-node-cached@1c071248377dbca2eb3f45a72c88b499f89e965d
+        with:
+          node-version-file: .nvmrc
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm run build
+
+  # F-10 (no marketplace import or database name) and F-12 (provider-sites side of the dependency direction), enforce mode.
+  # The marketplace side of F-12 runs in the marketplace repo; together they give "no marketplace import either way".
+  fitness:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - name: Fetch the pinned CI library (no copy kept in this repo)
+        run: |
+          set -euo pipefail
+          lib="$RUNNER_TEMP/kiorly-ci-lib"
+          git init -q "$lib"
+          git -C "$lib" fetch -q --depth 1 https://github.com/mshall/kiorly-workspace.git "$CI_LIB_SHA"
+          git -C "$lib" checkout -q FETCH_HEAD
+          test "$(git -C "$lib" rev-parse HEAD)" = "$CI_LIB_SHA"
+          echo "KIORLY_CI_LIB=$lib" >> "$GITHUB_ENV"
+      # Naming gate: the library's check script is run directly, because the composite action manifest at the pinned SHA does not parse
+      # (unquoted `{"ceiling": N}` in an input description, reported to the coordinator). Same script, same ceiling file (0).
+      - name: Naming gate (ceiling 0)
+        env:
+          CEILING_FILE: .kiorly-naming-ceiling.json
+          EXCLUDE_REGEX: '(^|/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$'
+        run: node "$KIORLY_CI_LIB/.github/actions/naming-gate/check.mjs"
+      - run: node "$KIORLY_CI_LIB/tools/fitness/boundary-checks.mjs" F-10 . --enforce
+      - run: node "$KIORLY_CI_LIB/tools/fitness/boundary-checks.mjs" F-12 . --side provider-sites --enforce
+      # No-copies ratchet: baseline caps are all 0 (.dup-watch.baseline.json); caps may only go down.
+      - uses: mshall/kiorly-workspace/.github/actions/dup-watch@1c071248377dbca2eb3f45a72c88b499f89e965d
+        with:
+          name: kiorly-provider-sites
+
+  gitleaks:
+    uses: mshall/kiorly-workspace/.github/workflows/kiorly-gitleaks.yml@1c071248377dbca2eb3f45a72c88b499f89e965d
+
+  # Pull requests only (it compares base and head). On push the job still succeeds: every step is conditional.
+  dependency-review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - if: github.event_name == 'pull_request'
+        uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - if: github.event_name == 'pull_request'
+        uses: actions/dependency-review-action@v5
+        with:
+          fail-on-severity: high
+
+  # Always runs; this is the required check. Passes when everything passed, or when the change was docs-only.
+  ci:
+    if: always()
+    needs: [changes, test, fitness, gitleaks, dependency-review]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: mshall/kiorly-workspace/.github/actions/aggregate@1c071248377dbca2eb3f45a72c88b499f89e965d
+        with:
+          needs: ${{ toJSON(needs) }}
+          docs-only: ${{ needs.changes.outputs.code != 'true' }}
