@@ -31,7 +31,7 @@ jobs:
       - id: c
         uses: mshall/kiorly-workspace/.github/actions/changes@1c071248377dbca2eb3f45a72c88b499f89e965d
 
-  # Cheap checks first, build once: naming gate, lint, typecheck, tests, build in one cached setup (small repo; shard when a package needs it).
+  # Cheap checks first, build once: lint, typecheck, tests, build in one cached setup (small repo; shard when a package needs it).
   test:
     needs: changes
     if: needs.changes.outputs.code == 'true'
@@ -40,7 +40,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
         with: { persist-credentials: false }
-      - uses: mshall/kiorly-workspace/.github/actions/naming-gate@1c071248377dbca2eb3f45a72c88b499f89e965d
       - uses: mshall/kiorly-workspace/.github/actions/setup-node-cached@1c071248377dbca2eb3f45a72c88b499f89e965d
         with:
           node-version-file: .nvmrc
@@ -68,6 +67,13 @@ jobs:
           git -C "$lib" checkout -q FETCH_HEAD
           test "$(git -C "$lib" rev-parse HEAD)" = "$CI_LIB_SHA"
           echo "KIORLY_CI_LIB=$lib" >> "$GITHUB_ENV"
+      # Naming gate: the library's check script is run directly, because the composite action manifest at the pinned SHA does not parse
+      # (unquoted `{"ceiling": N}` in an input description, reported to the coordinator). Same script, same ceiling file (0).
+      - name: Naming gate (ceiling 0)
+        env:
+          CEILING_FILE: .kiorly-naming-ceiling.json
+          EXCLUDE_REGEX: '(^|/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml)$'
+        run: node "$KIORLY_CI_LIB/.github/actions/naming-gate/check.mjs"
       - run: node "$KIORLY_CI_LIB/tools/fitness/boundary-checks.mjs" F-10 . --enforce
       - run: node "$KIORLY_CI_LIB/tools/fitness/boundary-checks.mjs" F-12 . --side provider-sites --enforce
       # No-copies ratchet: baseline caps are all 0 (.dup-watch.baseline.json); caps may only go down.
