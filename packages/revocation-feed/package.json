@@ -1,0 +1,28 @@
+{
+  "name": "@kiorly/provider-sites-revocation-feed",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "@kiorly/provider-sites-revocation": "0.0.0",
+    "@kiorly/provider-sites-signing": "0.0.0",
+    "@kiorly/provider-sites-site-model": "0.0.0",
+    "@kiorly/provider-sites-snapshot-store": "0.0.0"
+  }
+}

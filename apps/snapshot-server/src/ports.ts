@@ -1,35 +1,10 @@
 import type { RevocationEvent } from '@kiorly/provider-sites-revocation';
 
-export type Unavailable = 'UNAVAILABLE';
+// The read-side store types live with the storage engine (one definition, consumed here and implemented by the signed store and the fixture store).
+export type { Unavailable, HostEntry, SnapshotRecord, SnapshotStore } from '@kiorly/provider-sites-snapshot-store';
+import type { Unavailable } from '@kiorly/provider-sites-snapshot-store';
 
-/** Host map entry (design 5.2: `hosts/<canonicalHost>.json`). Written by the registry on every binding or publication change. */
-export interface HostEntry {
-  host: string;
-  siteRef: string;
-  publicationVersion: number;
-  locale: string;
-  /** Raised on every reassignment of the host. */
-  bindingEpoch: number;
-  /** Tombstone: anything but ACTIVE is never served. */
-  state: 'ACTIVE' | 'SUSPENDED' | 'UNPUBLISHED' | 'LAPSED';
-  /** Content address of the snapshot this entry points to; the server recomputes it. */
-  snapshotHash: string;
-}
-
-export interface SnapshotRecord {
-  /** The stored object, untrusted until validated and hash-checked. */
-  object: unknown;
-  /** Binding epoch the host held when this snapshot was published. */
-  bindingEpoch: number;
-}
-
-/** Read port over the immutable snapshot store (object storage in production). Never writes. */
-export interface SnapshotStore {
-  getHostEntry(host: string): Promise<HostEntry | null | Unavailable>;
-  getSnapshot(siteRef: string, publicationVersion: number, locale: string): Promise<SnapshotRecord | null | Unavailable>;
-}
-
-/** Revocations known for a site. In production this is fed by the signed event port; here it is an interface so the data plane has no control-plane dependency. */
+/** Revocations known for a site. In production this is the verified signed feed (`RevocationFeedClient`); the data plane has no control-plane dependency. */
 export interface RevocationSource {
   activeFor(siteRef: string): Promise<readonly RevocationEvent[] | Unavailable>;
 }

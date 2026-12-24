@@ -1,6 +1,6 @@
 # Snapshot data-plane image. Build from the REPOSITORY ROOT:
 #   docker build -f apps/snapshot-server/Dockerfile -t kiorly-provider-sites-snapshot-server .
-# No third-party runtime dependency exists (workspace packages use Node built-ins only), so the runtime image holds compiled output and nothing else:
+# No third-party runtime dependency exists (workspace packages use Node built-ins only; the S3 adapter signs with node:crypto, no SDK), so the runtime image holds compiled output and nothing else:
 # no package manager cache, no source, no secrets. Non-root, writes nothing (read-only root filesystem friendly). NOT deployed by anything in this repo.
 FROM node:26-bookworm-slim AS build
 WORKDIR /repo
@@ -22,6 +22,12 @@ COPY --from=build /repo/packages/site-model/package.json /repo/packages/site-mod
 COPY --from=build /repo/packages/site-model/dist /repo/packages/site-model/dist
 COPY --from=build /repo/packages/revocation/package.json /repo/packages/revocation/
 COPY --from=build /repo/packages/revocation/dist /repo/packages/revocation/dist
+COPY --from=build /repo/packages/signing/package.json /repo/packages/signing/
+COPY --from=build /repo/packages/signing/dist /repo/packages/signing/dist
+COPY --from=build /repo/packages/snapshot-store/package.json /repo/packages/snapshot-store/
+COPY --from=build /repo/packages/snapshot-store/dist /repo/packages/snapshot-store/dist
+COPY --from=build /repo/packages/revocation-feed/package.json /repo/packages/revocation-feed/
+COPY --from=build /repo/packages/revocation-feed/dist /repo/packages/revocation-feed/dist
 COPY --from=build /repo/packages/purge-order/package.json /repo/packages/purge-order/
 COPY --from=build /repo/packages/purge-order/dist /repo/packages/purge-order/dist
 COPY --from=build /repo/packages/renderer/package.json /repo/packages/renderer/
