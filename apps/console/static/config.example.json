@@ -1,0 +1,4 @@
+{
+  "providerApiBase": "https://provider-api.example.invalid/api/v1",
+  "allowedParents": ["https://business.example.invalid"]
+}
