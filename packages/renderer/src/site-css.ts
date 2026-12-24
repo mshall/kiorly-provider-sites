@@ -12,7 +12,7 @@ body{margin:0;background:var(--kx-bg);color:var(--kx-text);font-size:var(--kx-te
 a{color:var(--kx-primary)}
 a:hover{color:var(--kx-primary-hover)}
 a:focus-visible,main:focus-visible{outline:var(--kx-focus-width) solid var(--kx-focus);outline-offset:var(--kx-focus-offset)}
-@media (prefers-color-scheme: dark){a{color:var(--kx-focus)}}
+@media (prefers-color-scheme: dark){a,a:hover{color:var(--kx-focus)}}
 .kx-header,.kx-main,.kx-footer{max-inline-size:48rem;margin-inline:auto;padding:var(--kx-space-4)}
 .kx-header{border-block-end:1px solid var(--kx-border)}
 .kx-site-name{margin:0;font-size:var(--kx-text-2xl);line-height:var(--kx-leading-2xl);font-weight:600}
