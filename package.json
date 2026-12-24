@@ -5,7 +5,7 @@
   "description": "Kiorly Provider Sites platform: independent, multi-tenant website platform (public repo, no secrets).",
   "type": "module",
   "engines": {
-    "node": ">=24"
+    "node": ">=26.13.0"
   },
   "workspaces": [
     "packages/site-model",
