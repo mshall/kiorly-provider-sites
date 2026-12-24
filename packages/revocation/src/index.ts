@@ -1,6 +1,6 @@
 export { NORMAL_PROPAGATION_MS, REVOCATION_PROPAGATION_MS, STALE_WINDOW_MS, withinDeadline } from './targets.js';
 export {
-  REVOCATION_SCHEMA_VERSION, REVOCATION_TYPES, isRevocation, propagationDeadlineMs, propagationCompliant, validateRevocationEvent,
+  REVOCATION_SCHEMA_VERSION, REVOCATION_TYPES, isRevocation, propagationDeadlineMs, propagationCompliant, validateRevocationEvent, revocationCoversVersion,
 } from './events.js';
 export type {
   ReasonCode, RevocationType, RevocationEvent, SiteSuspended, SiteUnpublished, SiteDeleted, MediaConsentWithdrawn, DomainReassigned,

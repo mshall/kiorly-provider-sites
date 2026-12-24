@@ -1,5 +1,5 @@
 import { STALE_WINDOW_MS } from './targets.js';
-import type { RevocationEvent } from './events.js';
+import { revocationCoversVersion, type RevocationEvent } from './events.js';
 
 /**
  * Serve decision for one request: a pure function, so every rule is a testable requirement.
@@ -56,7 +56,11 @@ export function decideServe(i: ServeInput): ServeDecision {
   for (const e of i.revocations) {
     if (e.siteRef !== s.siteRef) continue;
     switch (e.type) {
-      case 'site.suspended': case 'site.unpublished': case 'site.deleted': case 'site.emergency_takedown':
+      case 'site.suspended': case 'site.unpublished':
+        // Scoped by `upToVersion` when present: a version published after the suspension (resume, republish) is not covered. Unscoped or malformed means every version.
+        if (revocationCoversVersion(e, s.publicationVersion)) return deny(`revoked: ${e.type}`);
+        break;
+      case 'site.deleted': case 'site.emergency_takedown':
         return deny(`revoked: ${e.type}`);
       case 'entitlement.changed':
         if (e.state !== 'ACTIVE') return deny(`revoked: entitlement ${e.state}`);

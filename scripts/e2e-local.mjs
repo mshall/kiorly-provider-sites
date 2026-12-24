@@ -238,6 +238,22 @@ try {
     await beat();
     await until(async () => { const h = await (await get2(SC)).text(); return h.includes('Signed Tenant C v2') && !h.includes('<img '); }, 10_000);
   });
+  await check('SIGNED: a scoped suspension (upToVersion) denies the covered version within the SLA and a deliberately published newer version serves again with no feed lift', async () => {
+    const t0 = Date.now();
+    feed.add({ schemaVersion: 1, eventRef: 'evt_e2escoped01', type: 'site.suspended', siteRef: REFC, occurredAt: iso(t0), reason: 'POLICY', upToVersion: 2 });
+    await beat();
+    const ms = await until(async () => (await get2(SC)).status === 404, 10_000);
+    console.log(`      measured scoped suspension (commit to first denial): ${ms} ms`);
+    const v3 = sealFor(REFC, SC, 3, 'Signed Tenant C v3');
+    await engineA.publish(v3, 1); await engineA.activate({ host: SC, siteRef: REFC, publicationVersion: 3, locale: 'en', bindingEpoch: 1, snapshotHash: v3.hash }); await beat();
+    await until(async () => { const r = await get2(SC); return r.status === 200 && (await r.text()).includes('Signed Tenant C v3'); }, 10_000);
+    const old = sealFor(REFC, SC, 2, 'Signed Tenant C v2', 'med_e2esgn0003');
+    await engineA.activate({ host: SC, siteRef: REFC, publicationVersion: 2, locale: 'en', bindingEpoch: 1, snapshotHash: old.hash }); await beat();
+    await sleep(1200);
+    assert.equal((await get2(SC)).status, 404, 'the revoked version never serves again, even when the pointer goes back to it');
+    await engineA.activate({ host: SC, siteRef: REFC, publicationVersion: 3, locale: 'en', bindingEpoch: 1, snapshotHash: v3.hash }); await beat();
+    await until(async () => (await get2(SC)).status === 200, 10_000);
+  });
   await check('SIGNED: tamper and cross-tenant attempts all answer the same empty 404 as an unknown host', async () => {
     const unknown = await get2('nobody.example.test'); assert.equal(unknown.status, 404); assert.equal(await unknown.text(), '');
     // object edited after signing

@@ -1,6 +1,6 @@
 import type { KeyObject } from 'node:crypto';
 import { NOOP_METRICS, signEnvelope, type Keyring, type MetricsSink } from '@kiorly/provider-sites-signing';
-import { STALE_WINDOW_MS, type RevocationEvent } from '@kiorly/provider-sites-revocation';
+import { STALE_WINDOW_MS, revocationCoversVersion, type RevocationEvent } from '@kiorly/provider-sites-revocation';
 import { validateSnapshot, verifySealed, type SealedSnapshot } from '@kiorly/provider-sites-site-model';
 import { PreconditionFailedError, type ObjectStoreAdapter } from './adapter.js';
 import {
@@ -193,8 +193,10 @@ export class SnapshotStorageEngine {
     if (events === 'UNAVAILABLE') return { restored: false, refused: 'REVOCATION_UNAVAILABLE' };
     for (const e of events) {
       if (e.siteRef !== cur.siteRef) continue;
-      if (SITE_LEVEL.has(e.type) || (e.type === 'entitlement.changed' && e.state !== 'ACTIVE') || (e.type === 'domain.reassigned' && e.host === host)) return { restored: false, refused: 'SITE_REVOKED' };
+      if ((SITE_LEVEL.has(e.type) && revocationCoversVersion(e, cur.publicationVersion)) || (e.type === 'entitlement.changed' && e.state !== 'ACTIVE') || (e.type === 'domain.reassigned' && e.host === host)) return { restored: false, refused: 'SITE_REVOKED' };
     }
+    // A scoped suspension or unpublish that does not cover the current version still covers the older candidates up to its `upToVersion`: never restore one of those.
+    const siteEvents = events.filter((e) => e.siteRef === cur.siteRef && SITE_LEVEL.has(e.type));
     const withdrawn = new Set(events.flatMap((e) => (e.type === 'media.consent.withdrawn' && e.siteRef === cur.siteRef ? [e.mediaHandle] : [])));
     for (let g = cur.generation - 1; g >= Math.max(1, cur.generation - (opts.maxBack ?? 25)); g--) {
       const r = await readPointer(this.adapter, this.ring, logKey(host, g));
@@ -202,6 +204,7 @@ export class SnapshotStorageEngine {
       if (r.kind !== 'ok') continue;
       const c = r.doc;
       if (c.state !== 'ACTIVE' || c.siteRef !== cur.siteRef || c.bindingEpoch !== cur.bindingEpoch) break; // never step over a tombstone or a reassignment
+      if (siteEvents.some((e) => revocationCoversVersion(e, c.publicationVersion))) continue;
       if (c.publicationVersion === cur.publicationVersion && c.locale === cur.locale && c.snapshotHash === cur.snapshotHash) continue;
       const m = await readManifest(this.adapter, this.ring, c.siteRef, c.publicationVersion, c.locale);
       if (m.kind === 'unavailable') return { restored: false, refused: 'STORE_UNAVAILABLE' };

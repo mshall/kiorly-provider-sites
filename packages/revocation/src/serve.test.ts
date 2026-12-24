@@ -105,3 +105,40 @@ describe('decideServe', () => {
     });
   });
 });
+
+describe('scoped suspension and unpublish (upToVersion)', () => {
+  // the input snapshot is publication version 3
+  const sus = (u?: unknown) => ev({ type: 'site.suspended', reason: 'POLICY', ...(u === undefined ? {} : { upToVersion: u }) } as never);
+  const unp = (u?: unknown) => ev({ type: 'site.unpublished', ...(u === undefined ? {} : { upToVersion: u }) } as never);
+  const at = (version: number, over: Partial<ServeInput> = {}): ServeInput => { const b = input(over); return { ...b, snapshot: { ...b.snapshot!, publicationVersion: version } }; };
+  it.each([['suspended', sus], ['unpublished', unp]])('%s up to version 3 denies versions 1..3 and lets a newer published version serve', (_n, mk) => {
+    for (const v of [1, 2, 3]) expect(decideServe(at(v, { revocations: [mk(3)] })).action).toBe('DENY');
+    expect(decideServe(at(4, { revocations: [mk(3)] }))).toMatchObject({ action: 'SERVE', stale: false });
+    expect(decideServe(at(4, { ...stale(1000), revocations: [mk(3)] })).action).toBe('SERVE');
+  });
+  it.each([['suspended', sus], ['unpublished', unp]])('%s without upToVersion (an event filed before the field existed) still denies every version, forever', (_n, mk) => {
+    for (const v of [1, 3, 4, 99]) expect(decideServe(at(v, { revocations: [mk()] })).action).toBe('DENY');
+  });
+  it('fail closed: a malformed scope that reached the node denies every version', () => {
+    for (const bad of [0, -1, 1.5, '3', null, NaN]) expect(decideServe(at(99, { revocations: [sus(bad)] })).action).toBe('DENY');
+  });
+  it('a scoped event never limits deletion, takedown, entitlement or domain denials', () => {
+    for (const e of [ev({ type: 'site.deleted' }), ev({ type: 'site.emergency_takedown', reason: 'LEGAL' } as never), ev({ type: 'entitlement.changed', state: 'SUSPENDED' } as never)]) {
+      expect(decideServe(at(5, { revocations: [sus(3), e] })).action).toBe('DENY');
+    }
+  });
+  it('suspended, resumed, republished, suspended again: each suspension covers only versions up to its own scope', () => {
+    const first = sus(3); const second = { ...sus(5), eventRef: 'evt_b1b2c3d4e5' } as RevocationEvent;
+    expect(decideServe(at(4, { revocations: [first] })).action).toBe('SERVE');
+    expect(decideServe(at(4, { revocations: [first, second] })).action).toBe('DENY');
+    expect(decideServe(at(6, { revocations: [first, second] })).action).toBe('SERVE');
+    expect(decideServe(at(2, { revocations: [first, second] })).action).toBe('DENY'); // an old version never comes back, even if a pointer regresses to it
+  });
+  it("another site's scoped event is ignored", () => {
+    expect(decideServe(at(2, { revocations: [ev({ type: 'site.suspended', reason: 'POLICY', upToVersion: 9, siteRef: 'pub_zzzzzzzz99' } as never)] })).action).toBe('SERVE');
+  });
+  it('a scoped suspension does not lift other rules: an expired stale window or a mismatched host epoch still denies the newer version', () => {
+    expect(decideServe(at(4, { ...stale(STALE_WINDOW_MS + 1), revocations: [sus(3)] })).action).toBe('DENY');
+    expect(decideServe(at(4, { snapshotBindingEpoch: 0, revocations: [sus(3)] })).action).toBe('DENY');
+  });
+});
