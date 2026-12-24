@@ -1,0 +1,49 @@
+{
+  "contract": "kiorly.provider-sites.compat/1",
+  "renderer": {
+    "snapshotSchemaMax": 1,
+    "snapshotSchemasRead": [1],
+    "snapshotFeatures": ["business", "theme"]
+  },
+  "publisher": {
+    "snapshotSchemaEmits": 1,
+    "snapshotFeaturesEmits": ["business", "theme"],
+    "featureEmission": "only after the deployed renderer lists the feature in its capability document; unknown capabilities mean no optional feature"
+  },
+  "wire": {
+    "revocationEvent": 1,
+    "revocationFeed": 1,
+    "snapshotPointer": 1,
+    "snapshotManifest": 1
+  },
+  "snapshotSchemas": [
+    {
+      "version": 1,
+      "status": "current",
+      "upgrade": "Baseline schema. A renderer that reads it can be deployed at any time before or after the publisher; plain snapshots (no optional field) are valid for every renderer build.",
+      "rollback": "Nothing to roll back to: schema 1 is the first. A rollback inside schema 1 is governed by the feature rules below."
+    }
+  ],
+  "features": [
+    {
+      "name": "business",
+      "sinceSchema": 1,
+      "upgrade": "Deploy a renderer that lists `business` in its capability document first; the publisher starts emitting it on the first publish after the probe reports it.",
+      "rollback": "Refused by the release rollback check while the running publisher emits `business`. If the renderer is rolled back anyway, the publisher reconciler republishes without the field (mustDowngrade)."
+    },
+    {
+      "name": "theme",
+      "sinceSchema": 1,
+      "upgrade": "Deploy a renderer that lists `theme` (and an appearance catalogue at least as new as the publisher's) first; the publisher then starts emitting it.",
+      "rollback": "Refused by the release rollback check while the running publisher emits `theme`. If the renderer is rolled back anyway, the publisher reconciler republishes without the field (mustDowngrade)."
+    }
+  ],
+  "upgradePath": {
+    "order": ["renderer", "publisher"],
+    "rule": "A new snapshot schema or optional feature ships in two releases: the renderer that reads it first, the publisher that emits it second. A release whose publisher emits more than the currently deployed renderer reads is refused by the upgrade check."
+  },
+  "rollbackPath": {
+    "order": ["publisher", "renderer"],
+    "rule": "Never roll the renderer behind what the running publisher emits (schema integer or feature). Roll the publisher back first, or let the reconciler republish without the features, then roll the renderer."
+  }
+}
