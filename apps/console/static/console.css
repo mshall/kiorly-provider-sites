@@ -1,0 +1,12 @@
+/* Tokens come from the Kiorly design system when the host provides them; these fallbacks keep the console readable on its own. */
+:root { --kx-bg: #fff; --kx-fg: #14213d; --kx-muted: #5c6b80; --kx-line: #d8dee8; --kx-ok: #137a4b; --kx-wait: #8a5a00; --kx-warn: #b3261e; --kx-accent: #2b4acb; }
+body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: var(--kx-bg); color: var(--kx-fg); }
+main { max-width: 52rem; margin: 0 auto; padding: 1rem; }
+.card { border: 1px solid var(--kx-line); border-radius: .75rem; padding: 1rem; margin: 0 0 1rem; }
+.row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: space-between; }
+.pill { display: inline-block; border-radius: 99px; padding: 0 .6rem; border: 1px solid currentColor; font-size: .85em; }
+.pill.ok { color: var(--kx-ok); } .pill.wait { color: var(--kx-wait); } .pill.warn { color: var(--kx-warn); } .pill.off { color: var(--kx-muted); }
+button { font: inherit; padding: .5rem 1rem; border-radius: .5rem; border: 1px solid var(--kx-accent); background: var(--kx-accent); color: #fff; cursor: pointer; }
+button.secondary { background: transparent; color: var(--kx-accent); } button.danger { background: var(--kx-warn); border-color: var(--kx-warn); }
+button[disabled] { opacity: .5; cursor: not-allowed; }
+.muted { color: var(--kx-muted); } ul { padding-inline-start: 1.2rem; }
