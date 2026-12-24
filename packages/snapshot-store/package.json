@@ -1,0 +1,31 @@
+{
+  "name": "@kiorly/provider-sites-snapshot-store",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./testing": {
+      "types": "./dist/testing.d.ts",
+      "default": "./dist/testing.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "dependencies": {
+    "@kiorly/provider-sites-revocation": "0.0.0",
+    "@kiorly/provider-sites-signing": "0.0.0",
+    "@kiorly/provider-sites-site-model": "0.0.0"
+  }
+}
