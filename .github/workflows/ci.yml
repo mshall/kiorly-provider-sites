@@ -26,7 +26,7 @@ jobs:
     outputs:
       code: ${{ steps.c.outputs.code }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { fetch-depth: 1, persist-credentials: false }
       - id: c
         uses: mshall/kiorly-workspace/.github/actions/changes@188aee2a10a7c64911640b0588e8249472aed59a
@@ -38,7 +38,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: mshall/kiorly-workspace/.github/actions/naming-gate@188aee2a10a7c64911640b0588e8249472aed59a
       - uses: mshall/kiorly-workspace/.github/actions/setup-node-cached@188aee2a10a7c64911640b0588e8249472aed59a
@@ -60,7 +60,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - name: Fetch the pinned CI library (no copy kept in this repo)
         run: |
@@ -87,7 +87,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - uses: mshall/kiorly-workspace/.github/actions/ci-baseline@188aee2a10a7c64911640b0588e8249472aed59a
         with:
@@ -102,10 +102,10 @@ jobs:
       pull-requests: read
     steps:
       - if: github.event_name == 'pull_request'
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - if: github.event_name == 'pull_request'
-        uses: actions/dependency-review-action@v5
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
         with:
           fail-on-severity: high
 
