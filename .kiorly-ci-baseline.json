@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "note": "Kiorly mandatory CI baseline settings (mshall/kiorly-workspace ci-template/BASELINE.md). requiredJobs may only grow. No exemptions.",
+  "requiredJobs": ["changes", "test", "fitness", "baseline", "gitleaks", "dependency-review", "ci-required"],
+  "exemptions": []
+}

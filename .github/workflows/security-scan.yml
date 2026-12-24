@@ -1,0 +1,15 @@
+# Weekly full-history security scan (gitleaks full history, semgrep OSS, npm audit high/critical) from the shared Kiorly library (baseline CB-09).
+# The schedule stays here; the scan itself is the pinned library workflow, nothing is copied. Move the pin together with ci.yml.
+name: security-scan
+
+on:
+  schedule:
+    - cron: '23 3 * * 1'
+  workflow_dispatch: {}
+
+permissions:
+  contents: read
+
+jobs:
+  scan:
+    uses: mshall/kiorly-workspace/.github/workflows/kiorly-security-scan.yml@188aee2a10a7c64911640b0588e8249472aed59a
