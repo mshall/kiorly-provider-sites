@@ -1,3 +1,4 @@
+import { cachePolicyFor, etagFor, ifNoneMatchHits } from '@kiorly/provider-sites-purge-order';
 import { renderPage } from '@kiorly/provider-sites-renderer';
 import { decideServe, type ServeInput } from '@kiorly/provider-sites-revocation';
 import { validateSnapshot, verifySealed, type PublishedSnapshot } from '@kiorly/provider-sites-site-model';
@@ -15,8 +16,12 @@ export interface Res { status: number; headers: Record<string, string>; body: st
 const SEC = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin', 'content-security-policy': "default-src 'none'; img-src https:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" };
 /** No body, no detail: a denial never says why (no tenant or state leaks). Never cached. */
 const deny = (status: 404 | 421 | 503 = 404): Res => ({ status, headers: { 'cache-control': 'no-store', ...SEC }, body: '' });
-/** Short shared-cache life so a CDN cannot hold content longer than the 10 s revocation target; purge by tag does the rest. */
-export const SERVE_MAX_AGE_S = 10;
+/**
+ * Every page this server answers is a revocable surface (`SITE_HTML`): the edge may store it but must revalidate before every use, so a revoked page is
+ * never served from a cache whatever the CDN purge does (purge is defence in depth, AH-PS-REV H1). The value comes from `cachePolicyFor`, never a local copy.
+ * This server serves no hashed static asset and no media bytes (media are URLs on the media host), so nothing here may carry a long lifetime.
+ */
+const REVOCABLE_CACHE_CONTROL = cachePolicyFor('SITE_HTML').cacheControl;
 
 function normalizePath(url: string): string | null {
   const raw = url.split('?')[0]?.split('#')[0] ?? '/';
@@ -75,9 +80,9 @@ export async function handle(req: Req, d: Deps): Promise<Res> {
 
   const html = renderPage(snap, path, { deniedMedia: decision.deniedMedia });
   if (html === null) return deny();
-  return {
-    status: 200,
-    headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': `public, max-age=${SERVE_MAX_AGE_S}`, ...(decision.stale ? { 'x-kiorly-stale': '1' } : {}), ...SEC },
-    body: req.method === 'HEAD' ? '' : html,
-  };
+  const etag = etagFor(html);
+  const headers = { 'cache-control': REVOCABLE_CACHE_CONTROL, etag, ...(decision.stale ? { 'x-kiorly-stale': '1' } : {}), ...SEC };
+  // The 304 is decided only here, after host, snapshot, revocation and serve checks: a held validator never beats a revocation.
+  if (ifNoneMatchHits(req.headers['if-none-match'], etag)) return { status: 304, headers: { ...headers }, body: '' };
+  return { status: 200, headers: { 'content-type': 'text/html; charset=utf-8', ...headers }, body: req.method === 'HEAD' ? '' : html };
 }

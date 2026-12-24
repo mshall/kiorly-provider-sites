@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { cachePolicyFor, checkCacheControl } from '@kiorly/provider-sites-purge-order';
 import { sealSnapshot, type PublishedSnapshot } from '@kiorly/provider-sites-site-model';
 import type { RevocationEvent } from '@kiorly/provider-sites-revocation';
 import { handle, type Deps } from './handler.js';
@@ -42,7 +43,7 @@ describe('serves from the snapshot', () => {
     expect(r.status).toBe(200);
     expect(r.body).toContain('<h1>Welcome</h1>');
     expect(r.body).toContain('<img');
-    expect(r.headers['cache-control']).toBe('public, max-age=10');
+    expect(r.headers['cache-control']).toBe(cachePolicyFor('SITE_HTML').cacheControl);
     expect(r.headers['content-security-policy']).toContain("default-src 'none'");
   });
   it('normalizes a trailing slash, ignores the query, answers HEAD without a body', async () => {
@@ -143,5 +144,59 @@ describe('revocation wiring (decideServe) with a fake source', () => {
   });
   it('revocations of other sites do not affect this site', async () => {
     expect((await handle(get(), setup({ revs: [ev({ type: 'site.deleted', siteRef: 'pub_other00001' })] }).deps)).status).toBe(200);
+  });
+});
+
+/** W179 (AH-PS-REV, finding H1 follow-up): every revocable surface is revalidated on every request; purge is defence in depth, not the control. */
+describe('cache policy of revocable surfaces (single source: purge-order)', () => {
+  const POLICY = 'public, no-cache, max-age=0, must-revalidate';
+  const edge = Date.parse('2026-12-24T20:00:00Z');
+  const served = [
+    ['home page', () => handle(get('/'), setup().deps)],
+    ['second page', () => handle(get('/about'), setup().deps)],
+    ['HEAD', () => handle({ method: 'HEAD', url: '/', headers: {} }, setup().deps)],
+    ['stale-window copy', () => handle(get('/'), setup({ now: edge + DAY }).deps)],
+    ['page with consent-withdrawn media removed', () => handle(get('/'), setup({ revs: [ev({ type: 'media.consent.withdrawn', mediaHandle: 'med_a1b2c3d4e5' })] }).deps)],
+  ] as const;
+  it.each(served)('%s: exact revalidate-always policy, no shared or browser freshness window', async (_n, run) => {
+    const r = await run();
+    expect(r.status).toBe(200);
+    expect(r.headers['cache-control']).toBe(POLICY);
+    expect(r.headers['cache-control']).toBe(cachePolicyFor('SITE_HTML').cacheControl);
+    expect(checkCacheControl('SITE_HTML', r.headers['cache-control'])).toBeNull();
+    expect(r.headers['cache-control']).not.toMatch(/max-age=[1-9]|s-maxage|stale-while-revalidate|stale-if-error|immutable/);
+    expect(r.headers['etag']).toMatch(/^"[0-9a-f]{64}"$/);
+  });
+  it('the ETag follows the body: consent withdrawal changes the validator, an identical page keeps it', async () => {
+    const a = await handle(get('/'), setup().deps);
+    const b = await handle(get('/'), setup().deps);
+    const c = await handle(get('/'), setup({ revs: [ev({ type: 'media.consent.withdrawn', mediaHandle: 'med_a1b2c3d4e5' })] }).deps);
+    expect(b.headers['etag']).toBe(a.headers['etag']);
+    expect(c.headers['etag']).not.toBe(a.headers['etag']);
+  });
+  it('a matching If-None-Match answers 304 with the same policy and no body, after the full serve decision', async () => {
+    const { deps } = setup();
+    const first = await handle(get('/'), deps);
+    const r = await handle({ method: 'GET', url: '/', headers: { 'if-none-match': first.headers['etag'] } }, deps);
+    expect(r.status).toBe(304); expect(r.body).toBe('');
+    expect(r.headers['cache-control']).toBe(POLICY); expect(r.headers['etag']).toBe(first.headers['etag']);
+    const other = await handle({ method: 'GET', url: '/', headers: { 'if-none-match': '"nope"' } }, deps);
+    expect(other.status).toBe(200);
+  });
+  it('a revoked site never answers 304 to a held validator (revocation beats the cache)', async () => {
+    const etag = (await handle(get('/'), setup().deps)).headers['etag'];
+    for (const e of [ev({ type: 'site.suspended', reason: 'ABUSE' }), ev({ type: 'site.unpublished' }), ev({ type: 'entitlement.changed', state: 'LAPSED' })]) {
+      const r = await handle({ method: 'GET', url: '/', headers: { 'if-none-match': etag } }, setup({ revs: [e] }).deps);
+      expect(r.status).toBe(404); expect(r.headers['cache-control']).toBe('no-store'); expect(r.headers['etag']).toBeUndefined();
+    }
+  });
+  it('a media-consent change is not hidden behind a 304 for the old validator', async () => {
+    const etag = (await handle(get('/'), setup().deps)).headers['etag'];
+    const r = await handle({ method: 'GET', url: '/', headers: { 'if-none-match': etag } }, setup({ revs: [ev({ type: 'media.consent.withdrawn', mediaHandle: 'med_a1b2c3d4e5' })] }).deps);
+    expect(r.status).toBe(200); expect(r.body).not.toContain('<img');
+  });
+  it('the snapshot server serves no hashed static asset, so no response of it may carry a long or immutable lifetime', async () => {
+    const all = [...(await Promise.all(served.map(([, run]) => run()))), await handle(get('/nope'), setup().deps), await handle(get(), setup({ host: null }).deps)];
+    for (const r of all) expect(r.headers['cache-control'] ?? '').not.toMatch(/max-age=[1-9]|immutable/);
   });
 });
