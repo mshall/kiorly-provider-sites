@@ -10,6 +10,7 @@
   "workspaces": [
     "packages/site-model",
     "packages/edge-signer",
+    "packages/purge-order",
     "packages/revocation",
     "harness",
     "packages/renderer",

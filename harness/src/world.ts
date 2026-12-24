@@ -5,6 +5,8 @@ import { FakeClock } from './clock.js';
 import { Edge, type CdnMode } from './edge.js';
 import { Origin } from './origin.js';
 import { Prng } from './prng.js';
+import { startOrderedPurge, type OrderedPurgeOptions } from './purge-ordering.js';
+import type { PurgeOutcome } from '@kiorly/provider-sites-purge-order';
 import { DEFAULT_RENDERER, Renderer, type RendererConfig } from './renderer.js';
 import { DEFAULT_SOURCE, Source, type SourceConfig } from './source.js';
 import type { EventKind, ServingNode } from './types.js';
@@ -20,6 +22,11 @@ export interface WorldOptions {
   purgeLatencyMs?: [number, number] | null;
   /** Finding H2 (decided): unpublish is a SECURITY-class 10 s revocation and MUST bump `siteEpoch`. Default true; `false` is a negative control. */
   unpublishBumpsEpoch?: boolean;
+  /** `ORDERED` = purge-after-revocation (AH-PS-REV R5, H1). Default `BLIND` keeps the legacy behaviour measured by the existing tests. */
+  purger?: 'BLIND' | 'ORDERED';
+  ordered?: OrderedPurgeOptions;
+  /** Test hook: called by `runScenario` with the world once the run ends, so a test can read `purgeOutcomes`. */
+  onWorld?: (w: World) => void;
 }
 
 export interface Site { siteId: string; host: string; tenantTag: string; mediaRef: string }
@@ -44,6 +51,8 @@ export class World {
   readonly renderers: Renderer[] = [];
   readonly edges: Edge[] = [];
   readonly purgeLatencyMs: [number, number] | null;
+  /** Outcomes of ordered purge jobs (empty in BLIND mode). */
+  readonly purgeOutcomes: PurgeOutcome[] = [];
   private n = 0;
   private evt = 0;
   private readonly bumpOnUnpublish: boolean;
@@ -75,12 +84,15 @@ export class World {
     return site;
   }
 
-  private purge(siteId: string): void {
-    if (!this.purgeLatencyMs) return;
+  /** Vendor purge of one site: BLIND (legacy: fire at commit time, finding H1) or ORDERED (purge-after-revocation, `purge-ordering.ts`). Returns the commit unchanged. */
+  private purge(c: Commit): Commit {
+    if (this.opts.purger === 'ORDERED') { startOrderedPurge(this, c); return c; }
+    if (!this.purgeLatencyMs) return c;
     this.clock.after(this.prng.range(...this.purgeLatencyMs), () => {
-      for (const e of this.edges) e.evictSite(siteId);
-      for (const r of this.renderers) r.evictSite(siteId);
+      for (const e of this.edges) e.evictSite(c.siteId);
+      for (const r of this.renderers) r.evictSite(c.siteId);
     });
+    return c;
   }
 
   private event(e: Record<string, unknown>): RevocationEvent {
@@ -94,25 +106,21 @@ export class World {
   /** Operator and owner actions. Each one is a single authoritative commit and returns its `t0`. */
   suspend(s: Site): Commit {
     const t0 = this.source.commit((st) => { (st.suspension ??= {})[s.siteId] = { reason: 'POLICY' }; st.siteEpoch[s.siteId] = (st.siteEpoch[s.siteId] ?? 0) + 1; });
-    this.purge(s.siteId);
-    return { ...this.base('suspend', s, t0), event: this.event({ type: 'site.suspended', siteRef: s.siteId, reason: 'POLICY' }) };
+    return this.purge({ ...this.base('suspend', s, t0), event: this.event({ type: 'site.suspended', siteRef: s.siteId, reason: 'POLICY' }) });
   }
   takedown(s: Site): Commit {
     const t0 = this.source.commit((st) => { st.takedown[`site:${s.siteId}`] = { class: 'SITE', reason: 'SECURITY' }; st.siteEpoch[s.siteId] = (st.siteEpoch[s.siteId] ?? 0) + 1; });
-    this.purge(s.siteId);
-    return { ...this.base('takedown', s, t0), event: this.event({ type: 'site.emergency_takedown', siteRef: s.siteId, reason: 'SECURITY' }) };
+    return this.purge({ ...this.base('takedown', s, t0), event: this.event({ type: 'site.emergency_takedown', siteRef: s.siteId, reason: 'SECURITY' }) });
   }
   withdrawConsent(s: Site): Commit {
     const t0 = this.source.commit((st) => { const c = st.consent[s.mediaRef]; st.consent[s.mediaRef] = { version: (c?.version ?? 0) + 1, state: 'WITHDRAWN' }; });
-    this.purge(s.siteId);
-    return { ...this.base('consent', s, t0), event: this.event({ type: 'media.consent.withdrawn', siteRef: s.siteId, mediaHandle: s.mediaRef }) };
+    return this.purge({ ...this.base('consent', s, t0), event: this.event({ type: 'media.consent.withdrawn', siteRef: s.siteId, mediaHandle: s.mediaRef }) });
   }
   lapse(s: Site): Commit {
     const rec = this.origin.sites.get(s.siteId);
     if (rec) rec.entitled = false;
     const t0 = this.source.commit((st) => { (st.entitlement ??= {})[s.siteId] = 'LAPSED'; st.siteEpoch[s.siteId] = (st.siteEpoch[s.siteId] ?? 0) + 1; });
-    this.purge(s.siteId);
-    return { ...this.base('lapse', s, t0), event: this.event({ type: 'entitlement.changed', siteRef: s.siteId, state: 'LAPSED' }) };
+    return this.purge({ ...this.base('lapse', s, t0), event: this.event({ type: 'entitlement.changed', siteRef: s.siteId, state: 'LAPSED' }) });
   }
   /** Entitlement back to ACTIVE: a grant, ordinary 60 s class (ENT). The state commit comes first; the origin is entitled in the same instant. */
   restore(s: Site): Commit {
@@ -125,15 +133,13 @@ export class World {
     const rec = this.origin.sites.get(s.siteId);
     if (rec) rec.live = false;
     const t0 = this.source.commit((st) => { if (this.bumpOnUnpublish) st.siteEpoch[s.siteId] = (st.siteEpoch[s.siteId] ?? 0) + 1; });
-    this.purge(s.siteId);
-    return { ...this.base('unpublish', s, t0), event: this.event({ type: 'site.unpublished', siteRef: s.siteId }) };
+    return this.purge({ ...this.base('unpublish', s, t0), event: this.event({ type: 'site.unpublished', siteRef: s.siteId }) });
   }
   edit(s: Site): Commit {
     const rec = this.origin.sites.get(s.siteId);
     if (rec) rec.version += 1;
     const t0 = this.clock.now();
-    this.purge(s.siteId);
-    return { ...this.base('edit', s, t0), newVersion: rec?.version ?? 0 };
+    return this.purge({ ...this.base('edit', s, t0), newVersion: rec?.version ?? 0 });
   }
   /**
    * Domain reassignment (design 2.8): the epoch bump and the unbinding are one commit, the host is NOT_SERVED until the new tenant is bound,
@@ -143,8 +149,7 @@ export class World {
     let epoch = 0;
     const t0 = this.source.commit((st) => { epoch = (st.domainEpoch[from.host] ?? 0) + 1; st.domainEpoch[from.host] = epoch; });
     this.origin.bindings.set(from.host, null);
-    this.purge(from.siteId);
     this.clock.after(attachDelayMs, () => { this.origin.bindings.set(from.host, toSiteId); });
-    return { ...this.base('reassign', from, t0), attachAtMs: t0 + attachDelayMs, event: this.event({ type: 'domain.reassigned', siteRef: from.siteId, host: from.host, bindingEpoch: epoch }) };
+    return this.purge({ ...this.base('reassign', from, t0), attachAtMs: t0 + attachDelayMs, event: this.event({ type: 'domain.reassigned', siteRef: from.siteId, host: from.host, bindingEpoch: epoch }) });
   }
 }
