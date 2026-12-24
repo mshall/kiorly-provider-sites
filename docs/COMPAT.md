@@ -27,3 +27,5 @@ Labels: FIXTURE_TESTED (tests in this repo), UNVERIFIED on TEST and LIVE (nothin
 Bump the code constant, add the matching `snapshotSchemas` / `features` entry (with real upgrade and rollback notes) and the new values in `renderer`/`publisher`, in the release that ships the READER; the publisher's emit values move in the next release.
 
 The revocation event gained an optional `upToVersion` (scoped suspension, see `docs/REVOCATION_FEED.md`): additive within wire version 1, descriptor unchanged. Rollout order is serving nodes first, producers second; an older node refuses the event and fails closed.
+
+The deployed renderer's capability document is served by the snapshot-server at `GET /__capabilities` (internal-only, see `docs/DEPLOY.md`). `snapshotSchemaMax` and `rendererVersion` in it are additive and informational; the descriptor is unchanged.

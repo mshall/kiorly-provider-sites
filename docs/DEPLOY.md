@@ -3,7 +3,7 @@
 Status labels: BUILT and FIXTURE_TESTED only. Nothing here is deployed; there is no provider-site host on TEST; `PROVIDER_SITES_ENABLED` is off everywhere.
 
 ## Image
-`docker build -f apps/snapshot-server/Dockerfile -t <name> .` from the repository root. Runtime holds compiled output only, runs as `node`, writes nothing, port 4320, `/healthz` and `/readyz` answer only requests without the ingress host header.
+`docker build -f apps/snapshot-server/Dockerfile -t <name> .` from the repository root. Runtime holds compiled output only, runs as `node`, writes nothing, port 4320, `/healthz`, `/readyz`, `/metrics` and `/__capabilities` answer only requests without the ingress host header (an edge-signed request for those paths is a visitor path: uniform 404; the edge must never route them).
 
 ## What the server reads
 | Setting | Meaning |
@@ -36,3 +36,7 @@ The launch guard runs first with the target `kx-test:provider-sites`. A TEST win
 1. Renderer and `snapshot-server` carrying the `theme` and `business` fields (this repo, PR 21, merged) go first. The snapshot schema is closed: a consumer built before PR 21 refuses a snapshot that has either field.
 2. Only then may a publisher (Provider Services P4) write `theme` or `business`. It maps the site model to catalogue ids and refuses a custom palette until that decision is made.
 3. Hosting: image on TEST (this workflow), compose service and route off (workspace), store and revocation adapters, then the founder gates (DNS, TLS, CORS, flag).
+
+## Capability probe (`/__capabilities`)
+
+Read-only, build-time constant (the renderer's `RENDERER_CAPABILITIES`: `snapshotSchemaMax`, `snapshotSchemaVersions`, `features`, `appearanceCatalogVersion`, `rendererVersion`). No tenant, host, store or key value; nothing is read at request time. `Cache-Control: no-cache` with a strong `ETag` (`304` on a match): storable but always revalidated, so a probe after a renderer rollout never reads a stale document. Internal-only like `/healthz`: the publisher probes the renderer service address directly (`HttpCapabilityProbe({ url })`, no edge headers). An unreachable or non-200 answer makes the publisher treat capabilities as unknown (no optional feature emitted). Contract test: `packages/publisher/src/contract.renderer.test.ts` (real route, real probe). TEST window: confirm the publisher host can reach the renderer service address and that the edge has no route to this path (UNVERIFIED until deployed).

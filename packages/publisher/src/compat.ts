@@ -7,6 +7,9 @@ export interface RendererCapabilities {
   snapshotSchemaVersions: readonly number[];
   features: { readonly theme: boolean; readonly business: boolean };
   appearanceCatalogVersion: number;
+  /** Informational (internal `/__capabilities` adds them; older renderers omit them). Never a decision input. */
+  snapshotSchemaMax?: number;
+  rendererVersion?: string;
 }
 
 export type OptionalField = 'theme' | 'business';
@@ -22,7 +25,13 @@ export function parseCapabilities(v: unknown): RendererCapabilities | 'UNAVAILAB
   if (!Array.isArray(o['snapshotSchemaVersions']) || !o['snapshotSchemaVersions'].every((n) => Number.isInteger(n))) return 'UNAVAILABLE';
   if (f === null || typeof f !== 'object' || typeof (f as Record<string, unknown>)['theme'] !== 'boolean' || typeof (f as Record<string, unknown>)['business'] !== 'boolean') return 'UNAVAILABLE';
   if (!Number.isInteger(o['appearanceCatalogVersion'])) return 'UNAVAILABLE';
+  // Additive fields: absent is fine (renderer builds before the endpoint existed); present but inconsistent or mistyped is not trusted.
+  const max = o['snapshotSchemaMax'], ver = o['rendererVersion'];
+  if (max !== undefined && (!Number.isInteger(max) || max !== Math.max(...(o['snapshotSchemaVersions'] as number[])))) return 'UNAVAILABLE';
+  if (ver !== undefined && typeof ver !== 'string') return 'UNAVAILABLE';
   return {
+    ...(max !== undefined ? { snapshotSchemaMax: max as number } : {}),
+    ...(ver !== undefined ? { rendererVersion: ver as string } : {}),
     snapshotSchemaVersions: o['snapshotSchemaVersions'] as number[],
     features: { theme: (f as Record<string, boolean>)['theme'] as boolean, business: (f as Record<string, boolean>)['business'] as boolean },
     appearanceCatalogVersion: o['appearanceCatalogVersion'] as number,

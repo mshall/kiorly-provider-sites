@@ -1,9 +1,10 @@
+import { CAPABILITIES_PATH, capabilitiesResponse } from './capabilities.js';
 import { handle, type Req, type Res } from './handler.js';
 import type { Runtime } from './runtime.js';
 
 /**
  * Request routing around the handler: probes, metrics, and the one rule that keeps them apart from site traffic.
- * `/healthz`, `/readyz` and `/metrics` answer ONLY a request that carries no `x-kiorly-edge-*` header at all. Everything the platform edge forwards carries signed
+ * `/healthz`, `/readyz`, `/metrics` and `/__capabilities` answer ONLY a request that carries no `x-kiorly-edge-*` header at all. Everything the platform edge forwards carries signed
  * ingress headers, so a visitor path of the same name reaches the handler (and gets the uniform 404); nothing here reads `Host`, `X-Forwarded-*` or `Forwarded`.
  * Metrics hold counts and closed reason codes only: no host, site or visitor value is ever a label.
  */
@@ -16,6 +17,7 @@ export async function route(req: Req, rt: Runtime): Promise<Res> {
   const fromEdge = Object.keys(req.headers).some((h) => h.toLowerCase().startsWith(EDGE_PREFIX));
   if (!fromEdge && (req.method === 'GET' || req.method === 'HEAD')) {
     if (path === '/healthz') return plain(200, 'ok');
+    if (path === CAPABILITIES_PATH) return capabilitiesResponse(req);
     if (path === '/readyz') { const r = await rt.ready(); return r.ready ? plain(200, 'ready') : plain(503, `not ready: ${r.reason}`); }
     if (path === '/metrics') return { ...plain(200, rt.metrics.render()), headers: { ...plain(200, '').headers, 'content-type': 'text/plain; version=0.0.4; charset=utf-8' } };
   }

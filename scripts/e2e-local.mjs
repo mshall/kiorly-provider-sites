@@ -76,6 +76,13 @@ try {
     assert.equal((await fetch(`http://127.0.0.1:${PORT}/healthz`)).status, 200);
     assert.equal((await fetch(`http://127.0.0.1:${PORT}/readyz`)).status, 200);
   });
+  await check('/__capabilities answers the capability document internally and is a plain 404 for an edge-signed visitor request', async () => {
+    const c = await fetch(`http://127.0.0.1:${PORT}/__capabilities`);
+    assert.equal(c.status, 200); assert.equal(c.headers.get('cache-control'), 'no-cache');
+    const doc = await c.json(); assert.equal(doc.snapshotSchemaMax, 1); assert.ok(doc.features.theme && doc.features.business);
+    assert.equal((await fetch(`http://127.0.0.1:${PORT}/__capabilities`, { headers: { 'if-none-match': c.headers.get('etag') } })).status, 304);
+    const v = await get(EN, '/__capabilities'); assert.equal(v.status, 404); assert.equal(await v.text(), '');
+  });
   await check('unsigned, wrongly signed and stale requests answer an empty 421', async () => {
     for (const r of [await get(null), await get(EN, '/', { secret: 'synthetic-other-secret' })]) { assert.equal(r.status, 421); assert.equal(await r.text(), ''); }
     const stale = await fetch(`http://127.0.0.1:${PORT}/`, { headers: signIngressHeaders({ secrets: [SECRET], host: EN, edgeId: 'e', nowMs: Date.now() - 600e3 }) });
