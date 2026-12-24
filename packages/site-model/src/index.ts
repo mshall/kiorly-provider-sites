@@ -11,3 +11,4 @@ export {
   validateSku, validateEntitlementView, resolveCapabilities,
 } from './entitlement.js';
 export type { SiteCapability, EntitlementSource, EntitlementState, SkuDefinition, EntitlementGrant, EntitlementView } from './entitlement.js';
+export * from './hygiene/index.js';
