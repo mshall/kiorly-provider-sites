@@ -1,9 +1,16 @@
 import type { PublishedSnapshot, SnapshotBlock } from '@kiorly/provider-sites-site-model';
+import { directionOf, type DirectionOverrides } from './direction.js';
 import { escapeHtml } from './escape.js';
+import { SITE_CSS_PATH } from './site-css.js';
+import { shellStrings, type ShellStrings } from './strings.js';
 
 export interface RenderOptions {
   /** Media handles that must not appear (consent withdrawn or unknown). The image is dropped, the rest of the page is served. */
   deniedMedia?: readonly string[];
+  /** Extension point for text direction: languages the runtime does not know (see `directionOf`). */
+  direction?: DirectionOverrides;
+  /** Extension point for shell wording (skip link, nav label) in a language that has no built-in table. */
+  strings?: Partial<ShellStrings>;
 }
 
 /** Only https URLs and site paths reach an attribute; anything else renders as nothing. Snapshot validation already enforces this; this is the second line. */
@@ -35,14 +42,26 @@ export function renderPage(snapshot: PublishedSnapshot, path: string, opts: Rend
   if (!page) return null;
   const denied = new Set(opts.deniedMedia ?? []);
   const desc = page.description ?? snapshot.description;
+  const dir = directionOf(snapshot.locale, opts.direction);
+  const words = { ...shellStrings(snapshot.locale), ...opts.strings };
+  const links = snapshot.pages.flatMap((p) => {
+    const href = safeUrl(p.path);
+    return href ? [`<li><a href="${escapeHtml(href)}"${p.path === path ? ' aria-current="page"' : ''}>${escapeHtml(p.title)}</a></li>`] : [];
+  });
   return [
     '<!doctype html>',
-    `<html lang="${escapeHtml(snapshot.locale)}"><head><meta charset="utf-8">`,
+    `<html lang="${escapeHtml(snapshot.locale)}" dir="${dir}"><head><meta charset="utf-8">`,
     `<meta name="viewport" content="width=device-width, initial-scale=1">`,
     `<title>${escapeHtml(page.title)} | ${escapeHtml(snapshot.title)}</title>`,
     desc ? `<meta name="description" content="${escapeHtml(desc)}">` : '',
-    '</head><body><main>',
+    `<link rel="stylesheet" href="${SITE_CSS_PATH}">`,
+    '</head><body>',
+    `<a class="kx-skip" href="#main">${escapeHtml(words.skipToContent)}</a>`,
+    `<header class="kx-header"><p class="kx-site-name">${escapeHtml(snapshot.title)}</p>`,
+    links.length > 1 ? `<nav class="kx-nav" aria-label="${escapeHtml(words.siteNavigation)}"><ul>${links.join('')}</ul></nav>` : '',
+    '</header>',
+    '<main class="kx-main" id="main" tabindex="-1">',
     page.blocks.map((b) => block(b, denied)).join(''),
-    '</main></body></html>',
+    `</main><footer class="kx-footer"><p>${escapeHtml(snapshot.title)}</p></footer></body></html>`,
   ].join('');
 }

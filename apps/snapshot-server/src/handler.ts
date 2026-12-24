@@ -1,5 +1,5 @@
 import { cachePolicyFor, etagFor, ifNoneMatchHits } from '@kiorly/provider-sites-purge-order';
-import { renderPage } from '@kiorly/provider-sites-renderer';
+import { renderPage, SITE_CSS, SITE_CSS_PATH } from '@kiorly/provider-sites-renderer';
 import { decideServe, type ServeInput } from '@kiorly/provider-sites-revocation';
 import { validateSnapshot, verifySealed, type PublishedSnapshot } from '@kiorly/provider-sites-site-model';
 import type { HostVerifier, RevocationSource, SnapshotStore } from './ports.js';
@@ -13,15 +13,17 @@ export interface Deps {
 export interface Req { method: string; url: string; headers: Readonly<Record<string, string | string[] | undefined>> }
 export interface Res { status: number; headers: Record<string, string>; body: string }
 
-const SEC = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin', 'content-security-policy': "default-src 'none'; img-src https:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" };
+const SEC = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin', 'content-security-policy': "default-src 'none'; img-src https:; style-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" };
 /** No body, no detail: a denial never says why (no tenant or state leaks). Never cached. */
 const deny = (status: 404 | 421 | 503 = 404): Res => ({ status, headers: { 'cache-control': 'no-store', ...SEC }, body: '' });
 /**
  * Every page this server answers is a revocable surface (`SITE_HTML`): the edge may store it but must revalidate before every use, so a revoked page is
  * never served from a cache whatever the CDN purge does (purge is defence in depth, AH-PS-REV H1). The value comes from `cachePolicyFor`, never a local copy.
- * This server serves no hashed static asset and no media bytes (media are URLs on the media host), so nothing here may carry a long lifetime.
+ * The one exception is the renderer's content-hashed stylesheet (`SITE_CSS_PATH`): identical for every site, no tenant data, never revocable, so it takes the
+ * `STATIC_ASSET` policy. No media bytes are served here (media are URLs on the media host).
  */
 const REVOCABLE_CACHE_CONTROL = cachePolicyFor('SITE_HTML').cacheControl;
+const CSS_ETAG = etagFor(SITE_CSS);
 
 function normalizePath(url: string): string | null {
   const raw = url.split('?')[0]?.split('#')[0] ?? '/';
@@ -41,6 +43,13 @@ export async function handle(req: Req, d: Deps): Promise<Res> {
   if (!host) return deny(421);
   const path = normalizePath(req.url);
   if (path === null) return deny();
+
+  // The shared stylesheet needs no snapshot, host entry or revocation: it holds no tenant data. It is still only answered to a trusted edge (verifyHost above).
+  if (path === SITE_CSS_PATH) {
+    const css = { 'cache-control': cachePolicyFor('STATIC_ASSET').cacheControl, etag: CSS_ETAG, ...SEC };
+    if (ifNoneMatchHits(req.headers['if-none-match'], CSS_ETAG)) return { status: 304, headers: css, body: '' };
+    return { status: 200, headers: { 'content-type': 'text/css; charset=utf-8', ...css }, body: req.method === 'HEAD' ? '' : SITE_CSS };
+  }
 
   const entry = await d.store.getHostEntry(host).catch(() => 'UNAVAILABLE' as const);
   if (entry === 'UNAVAILABLE') return deny(503);
