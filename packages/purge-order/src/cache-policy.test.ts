@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cachePolicyFor, checkCacheControl, type Surface } from './cache-policy.js';
+import { cachePolicyFor, checkCacheControl, etagFor, ifNoneMatchHits, REVOCABLE_SURFACES, type Surface } from './cache-policy.js';
 
 describe('cache policy that does not depend on purge', () => {
   it('no revocable surface needs a purge for correctness and none may be served without revalidation', () => {
@@ -24,5 +24,26 @@ describe('cache policy that does not depend on purge', () => {
   it('only hashed static assets may be cached long', () => {
     expect(checkCacheControl('STATIC_ASSET', cachePolicyFor('STATIC_ASSET').cacheControl)).toBeNull();
     expect(cachePolicyFor('STATIC_ASSET').edgeMayServeWithoutRevalidation).toBe(true);
+  });
+
+  it('immutable assets keep their long cache and every revocable surface shares the one revalidate value', () => {
+    expect(cachePolicyFor('STATIC_ASSET').cacheControl).toBe('public, max-age=31536000, immutable');
+    expect(cachePolicyFor('STATIC_ASSET').requires).toContain('content-hashed URL');
+    expect(REVOCABLE_SURFACES).toEqual(['SITE_HTML', 'SITE_JSON', 'SITE_MEDIA']);
+    for (const s of REVOCABLE_SURFACES) expect(cachePolicyFor(s).cacheControl).toBe('public, no-cache, max-age=0, must-revalidate');
+    expect(checkCacheControl('STATIC_ASSET', 'public, max-age=10')).not.toBeNull();
+  });
+
+  it('strong ETag and If-None-Match comparison', () => {
+    const e = etagFor('<p>a</p>');
+    expect(e).toMatch(/^"[0-9a-f]{64}"$/);
+    expect(etagFor('<p>a</p>')).toBe(e); expect(etagFor('<p>b</p>')).not.toBe(e);
+    expect(ifNoneMatchHits(e, e)).toBe(true);
+    expect(ifNoneMatchHits(`"x", ${e}`, e)).toBe(true);
+    expect(ifNoneMatchHits('*', e)).toBe(true);
+    expect(ifNoneMatchHits(`W/${e}`, e)).toBe(true);
+    expect(ifNoneMatchHits('"x"', e)).toBe(false);
+    expect(ifNoneMatchHits(undefined, e)).toBe(false);
+    expect(ifNoneMatchHits(['"x"', e], e)).toBe(true);
   });
 });

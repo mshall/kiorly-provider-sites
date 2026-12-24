@@ -7,7 +7,12 @@
  * Only hashed, non-revocable build assets may be cached long. A purge then becomes an optimisation and an audit signal, not the control.
  */
 
+import { createHash } from 'node:crypto';
+
 export type Surface = 'SITE_HTML' | 'SITE_JSON' | 'SITE_MEDIA' | 'DENIED' | 'STATIC_ASSET';
+
+/** The surfaces whose visibility can be revoked. All of them share the one revalidate-always policy (single source: `cachePolicyFor`). */
+export const REVOCABLE_SURFACES = ['SITE_HTML', 'SITE_JSON', 'SITE_MEDIA'] as const satisfies readonly Surface[];
 
 export interface CachePolicy {
   /** Exact `Cache-Control` header value. */
@@ -51,4 +56,20 @@ export function checkCacheControl(surface: Surface, cacheControl: string | undef
   if (/\bpublic\b/.test(v) && /\bmax-age\s*=\s*[1-9]/.test(v)) return { surface, reason: 'revocable surface cached publicly with a nonzero max-age' };
   if (!/\b(no-cache|no-store)\b/.test(v)) return { surface, reason: 'revocable surface must be no-cache or no-store' };
   return null;
+}
+
+/** Strong validator of a response body (`requires: ['ETag']` of the revalidate policy): quoted SHA-256 hex, so the edge can revalidate with a conditional request. */
+export function etagFor(body: string | Uint8Array): string {
+  return `"${createHash('sha256').update(body).digest('hex')}"`;
+}
+
+/**
+ * `If-None-Match` match (RFC 9110 section 13.1.2, weak comparison): `*`, or any listed entity tag equal to `etag` ignoring a `W/` prefix.
+ * Callers must run the full serve decision (revocation included) BEFORE answering 304: a validator never beats a revocation.
+ */
+export function ifNoneMatchHits(header: string | readonly string[] | undefined, etag: string): boolean {
+  if (header === undefined) return false;
+  const tags = (Array.isArray(header) ? header : [header as string]).flatMap((h) => h.split(',')).map((t) => t.trim()).filter((t) => t.length > 0);
+  const strip = (t: string): string => (t.startsWith('W/') ? t.slice(2) : t);
+  return tags.some((t) => t === '*' || strip(t) === strip(etag));
 }
