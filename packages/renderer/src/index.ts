@@ -8,3 +8,5 @@ export { THEME_CSS, FONT_STACKS } from './theme-css.js';
 export { structuredData, addressLines, weekdayName, countryName } from './details.js';
 export { shellStrings } from './strings.js';
 export type { ShellStrings } from './strings.js';
+export { RENDERER_CAPABILITIES, RENDERER_CAPABILITIES_CONTRACT } from './capabilities.js';
+export type { RendererCapabilitiesDoc } from './capabilities.js';
