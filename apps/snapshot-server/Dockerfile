@@ -2,7 +2,7 @@
 #   docker build -f apps/snapshot-server/Dockerfile -t kiorly-provider-sites-snapshot-server .
 # No third-party runtime dependency exists (workspace packages use Node built-ins only), so the runtime image holds compiled output and nothing else:
 # no package manager cache, no source, no secrets. Non-root, writes nothing (read-only root filesystem friendly). NOT deployed by anything in this repo.
-FROM node:24-bookworm-slim AS build
+FROM node:26-bookworm-slim AS build
 WORKDIR /repo
 COPY package.json package-lock.json tsconfig.base.json ./
 COPY packages packages
@@ -12,7 +12,7 @@ RUN npm ci --no-audit --no-fund \
  && npm test -w apps/snapshot-server \
  && npm prune --omit=dev
 
-FROM node:24-bookworm-slim AS run
+FROM node:26-bookworm-slim AS run
 ENV NODE_ENV=production PORT=4320
 WORKDIR /repo
 # node_modules holds only the workspace symlinks (@kiorly/*); copy the package directories they point to, compiled output only.
