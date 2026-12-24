@@ -76,3 +76,39 @@ describe('site client', () => {
     expect(errorKey(new Error('x'))).toBe('default');
   });
 });
+
+describe('history, rollback and access', () => {
+  const rev = (n: number, state: string, extra: Record<string, unknown> = {}) => ({ revisionId: `r${n}`, number: n, state, kind: 'EDIT', rollbackOfNumber: null, publishedAt: '2026-12-01T00:00:00Z', createdAt: '2026-12-01T00:00:00Z', authorSub: 'secret-author', publisherSub: 'secret-publisher', note: 'private note', model: { x: 1 }, ...extra });
+  it('history reads the release list and keeps only the fields the console shows', async () => {
+    const seen: Req[] = [];
+    const h = await mk(fake(200, { live: { revisionId: 'r3', revisionNumber: 3, publishedAt: 'p', appliedPublicationVersion: 2 }, revisions: [rev(3, 'PUBLISHED'), rev(2, 'SUPERSEDED'), { nope: true }], events: [{ event: 'PUBLISHED', actor: 'sub-x', createdAt: 't1' }, { actor: 'no-event' }] }, seen)).history('s 1');
+    expect(seen[0]).toMatchObject({ url: 'https://prov.example/api/v1/provider/my-website/sites/s%201/history', method: 'GET' });
+    expect(h.revisions.map((r) => r.number)).toEqual([3, 2]);
+    expect(h.live).toEqual({ revisionId: 'r3', revisionNumber: 3, publishedAt: 'p' });
+    expect(h.events).toEqual([{ event: 'PUBLISHED', createdAt: 't1' }]);
+    const text = JSON.stringify(h);
+    for (const leak of ['secret-author', 'secret-publisher', 'private note', 'sub-x', 'model']) expect(text).not.toContain(leak);
+  });
+  it('history of a site with nothing live and an odd body does not throw', async () => {
+    expect(await mk(fake(200, null)).history('s1')).toEqual({ live: null, revisions: [], events: [] });
+  });
+  it('rollback sends the target number and an idempotency key; a caller key wins', async () => {
+    const seen: Req[] = [];
+    const c = mk(fake(200, {}, seen));
+    await c.rollback('s1', 2); await c.rollback('s1', 2, 'again');
+    expect(JSON.parse(seen[0]!.body!)).toEqual({ toNumber: 2, publishKey: 'key-1' });
+    expect(JSON.parse(seen[1]!.body!).publishKey).toBe('again');
+    expect(seen[0]).toMatchObject({ url: 'https://prov.example/api/v1/provider/my-website/sites/s1/rollback', method: 'POST' });
+  });
+  it('rollback failures keep their code (open draft, not restorable)', async () => {
+    await expect(mk(fake(409, { code: 'OPEN_DRAFT_EXISTS' })).rollback('s1', 2)).rejects.toMatchObject({ status: 409, code: 'OPEN_DRAFT_EXISTS' });
+    expect(errorKey(new SiteApiError(409, 'NOT_ROLLBACKABLE'))).toBe('NOT_ROLLBACKABLE');
+  });
+  it('access is reduced to roles and policy; a non-owner gets no grants', async () => {
+    const seen: Req[] = [];
+    const a = await mk(fake(200, { grants: [{ siteId: 's1', sub: 'u1', roles: ['AUTHOR', 7], branchIds: ['b1'], grantedBy: 'owner-sub', updatedAt: 'x' }, { roles: [] }], policy: { separationOfDuties: true }, presets: { A: [] }, note: 'n' }, seen)).access('s1');
+    expect(a).toEqual({ grants: [{ sub: 'u1', roles: ['AUTHOR'], branchIds: ['b1'] }], policy: { separationOfDuties: true } });
+    expect(seen[0]!.url).toBe('https://prov.example/api/v1/provider/my-website/sites/s1/access');
+    expect(await mk(fake(200, { grants: [], policy: {} })).access('s1')).toEqual({ grants: [], policy: { separationOfDuties: false } });
+  });
+});

@@ -1,0 +1,11 @@
+/* Design tokens and component styles come from the shared Kiorly design system (pinned in package.json); this file only lays the page out. */
+@import "@kiorly/ui-components/tokens.css";
+@import "@kiorly/ui-components/styles.css";
+@import "@kiorly/ui-components/cards.css";
+
+body { margin: 0; background: var(--kx-bg, #fff); color: var(--kx-text, #14213d); font-family: system-ui, sans-serif; }
+main { max-width: 52rem; margin: 0 auto; padding: 1rem; }
+.row { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: space-between; }
+.tabs { display: flex; gap: .5rem; margin-block-end: 1rem; }
+.muted { color: var(--kx-text-muted, #5c6b80); }
+section.kc-card { margin-block-end: 1rem; }

@@ -1,4 +1,4 @@
-import type { Overview, SiteRole } from './types.js';
+import type { History, Overview, RevisionSummary, SiteRole } from './types.js';
 
 const can = (roles: readonly SiteRole[], ...any: SiteRole[]) => roles.some((r) => any.includes(r));
 export const canPublish = (roles: readonly SiteRole[]) => can(roles, 'OWNER', 'PUBLISHER');
@@ -24,3 +24,21 @@ export function publishAction(o: Overview): PublishAction {
 }
 /** Unpublish is offered only to a publisher while the site is live. */
 export const canUnpublish = (o: Overview): boolean => o.publicationState === 'LIVE' && canPublish(o.you.roles) && !o.health.suspended;
+
+export const canRollback = (roles: readonly SiteRole[]) => can(roles, 'OWNER', 'PUBLISHER');
+
+export type RollbackAction =
+  | { kind: 'rollback'; targets: RevisionSummary[] }
+  | { kind: 'none'; reason: 'NO_ROLE' | 'SUSPENDED' | 'NOTHING_TO_RESTORE' };
+
+const RESTORABLE = new Set(['PUBLISHED', 'SUPERSEDED', 'WITHDRAWN']);
+/**
+ * Which earlier versions may be restored. The live version itself is not offered. This only decides what is shown; the server checks the role again, refuses a restore
+ * while another draft is open, and re-checks entitlements, licences and media consent before anything goes live.
+ */
+export function rollbackAction(o: Overview, h: History): RollbackAction {
+  if (o.health.suspended || o.publicationState === 'SUSPENDED') return { kind: 'none', reason: 'SUSPENDED' };
+  if (!canRollback(o.you.roles)) return { kind: 'none', reason: 'NO_ROLE' };
+  const targets = h.revisions.filter((r) => RESTORABLE.has(r.state) && r.number !== h.live?.revisionNumber).sort((a, b) => b.number - a.number);
+  return targets.length ? { kind: 'rollback', targets } : { kind: 'none', reason: 'NOTHING_TO_RESTORE' };
+}
