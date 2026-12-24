@@ -2,6 +2,8 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { RENDERER_CAPABILITIES, renderPage } from '@kiorly/provider-sites-renderer';
+import { route } from '@kiorly/provider-sites-snapshot-server/dist/app.js';
+import { buildRuntime } from '@kiorly/provider-sites-snapshot-server/dist/runtime.js';
 import { handle, type Deps } from '@kiorly/provider-sites-snapshot-server/dist/handler.js';
 import type { HostEntry as ServerHostEntry, RevocationSource, SnapshotStore } from '@kiorly/provider-sites-snapshot-server/dist/ports.js';
 import type { RevocationEvent } from '@kiorly/provider-sites-revocation';
@@ -62,6 +64,40 @@ describe('HttpCapabilityProbe reads the DEPLOYED renderer', () => {
       try { expect(await new HttpCapabilityProbe({ url: s.url }).probe()).toBe('UNAVAILABLE'); } finally { s.close(); }
     }
     expect(await new HttpCapabilityProbe({ url: 'http://127.0.0.1:9/', timeoutMs: 200 }).probe()).toBe('UNAVAILABLE');
+  });
+});
+
+describe('HttpCapabilityProbe against the REAL snapshot-server `/__capabilities` route (probe/endpoint contract)', () => {
+  const rt = buildRuntime({ port: 0, kxEnv: 'test', ingressSecrets: ['synthetic-contract-secret'], mode: 'none', fixtureDir: null, storage: null, feedStorage: null, keyring: null, feed: { shards: 1, maxStalenessMs: 10_000, pollMs: 2_000 }, lkgMaxAgeMs: 0 });
+  const host = async (): Promise<{ url: string; close: () => void }> => {
+    const s = createServer((q, r) => { void route({ method: q.method ?? 'GET', url: q.url ?? '/', headers: q.headers }, rt).then((o) => { r.writeHead(o.status, o.headers); r.end(o.body); }); });
+    await new Promise<void>((ok) => s.listen(0, '127.0.0.1', ok));
+    return { url: `http://127.0.0.1:${(s.address() as AddressInfo).port}/__capabilities`, close: () => s.close() };
+  };
+  it('the probe reads the endpoint and gets exactly what the renderer lists (no tenant data in the body)', async () => {
+    const s = await host();
+    try {
+      const caps = await new HttpCapabilityProbe({ url: s.url }).probe();
+      expect(caps).toEqual(parseCapabilities(JSON.parse(JSON.stringify(RENDERER_CAPABILITIES))));
+      expect(caps).toMatchObject({ snapshotSchemaMax: 1, snapshotSchemaVersions: [1], features: { theme: true, business: true }, rendererVersion: RENDERER_CAPABILITIES.rendererVersion });
+      const raw = await (await fetch(s.url)).text();
+      expect(Object.keys(JSON.parse(raw)).sort()).toEqual(['appearanceCatalogVersion', 'contract', 'features', 'rendererVersion', 'snapshotSchemaMax', 'snapshotSchemaVersions']);
+      expect(negotiate(content().locales, caps).degraded).toEqual([]);
+    } finally { s.close(); }
+  });
+  it('a probe that carries edge headers is edge traffic: the endpoint is not reachable that way (UNAVAILABLE, never a guess)', async () => {
+    const s = await host();
+    try { expect(await new HttpCapabilityProbe({ url: s.url, headers: () => ({ 'x-kiorly-edge-sig': 'x' }) }).probe()).toBe('UNAVAILABLE'); } finally { s.close(); }
+  });
+});
+
+describe('capability document additive fields', () => {
+  it('older documents without them still parse; inconsistent or mistyped ones are not trusted', () => {
+    const old: Record<string, unknown> = { ...RENDERER_CAPABILITIES }; delete old['snapshotSchemaMax']; delete old['rendererVersion'];
+    expect(parseCapabilities(old)).toMatchObject({ features: { theme: true, business: true } });
+    expect(parseCapabilities({ ...RENDERER_CAPABILITIES, snapshotSchemaMax: 2 })).toBe('UNAVAILABLE');
+    expect(parseCapabilities({ ...RENDERER_CAPABILITIES, snapshotSchemaMax: '1' })).toBe('UNAVAILABLE');
+    expect(parseCapabilities({ ...RENDERER_CAPABILITIES, rendererVersion: 1 })).toBe('UNAVAILABLE');
   });
 });
 

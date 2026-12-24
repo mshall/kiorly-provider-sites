@@ -1,4 +1,4 @@
-import { sealSnapshot, type PublishedSnapshot, type SealedSnapshot } from '@kiorly/provider-sites-site-model';
+import { SNAPSHOT_SCHEMA_VERSION, sealSnapshot, type PublishedSnapshot, type SealedSnapshot } from '@kiorly/provider-sites-site-model';
 import { permanent } from './errors.js';
 import type { LocaleContent, SiteContent } from './types.js';
 
@@ -8,7 +8,7 @@ export function buildSnapshots(c: { publicRef: string; entitlement: SiteContent[
   const validUntil = new Date(nowMs + validForMs).toISOString().replace(/\.\d{3}Z$/, 'Z');
   return c.locales.map((l) => {
     const snap: PublishedSnapshot = {
-      schemaVersion: 1, kind: 'kiorly.provider-site.snapshot', publicRef: c.publicRef, publicationVersion: version, locale: l.locale, canonicalHost: host,
+      schemaVersion: SNAPSHOT_SCHEMA_VERSION, kind: 'kiorly.provider-site.snapshot', publicRef: c.publicRef, publicationVersion: version, locale: l.locale, canonicalHost: host,
       publishedAt, validUntil, entitlement: { state: 'ACTIVE', capabilities: [...c.entitlement.capabilities] }, title: l.title,
       ...(l.description !== undefined ? { description: l.description } : {}),
       ...(l.theme !== undefined ? { theme: l.theme } : {}),
