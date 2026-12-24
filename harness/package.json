@@ -1,0 +1,14 @@
+{
+  "name": "@kiorly/provider-sites-revocation-harness",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Offline revocation measurement harness (fake clock, in-memory fake CDN and renderer). Synthetic only: no network, no cloud, no real tenant.",
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@kiorly/provider-sites-revocation": "0.0.0"
+  }
+}
