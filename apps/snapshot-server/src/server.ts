@@ -1,18 +1,19 @@
 import { createServer } from 'node:http';
 import { handle, type Deps } from './handler.js';
-import type { HostVerifier, RevocationSource, SnapshotStore } from './ports.js';
+import { createHostVerifier, INGRESS_SECRETS_ENV, parseIngressSecrets } from './ingress.js';
+import type { RevocationSource, SnapshotStore } from './ports.js';
 
 /**
  * Entry of the snapshot data plane. It reads only immutable published snapshots and never calls the control plane, the provider API or any Marketplace service.
  * Health: `/healthz` and `/readyz` answer only requests WITHOUT the ingress host header (same convention as the standalone renderer), so a visitor path never reaches them.
- * Skeleton state: no real store, revocation source or host verifier is wired yet, so every site request fails closed (503 or 404). `/readyz` says so.
+ * Host verifier: ingress contract v1 (`ingress.ts`) with secrets from `PROVIDER_SITE_INGRESS_SECRETS`; none configured means every request is refused. Skeleton state: no real store or revocation source is wired yet, so every site request still fails closed (503 or 404). `/readyz` says so.
  */
 const EDGE_HOST = 'x-kiorly-edge-host';
 const unavailableStore: SnapshotStore = { getHostEntry: async () => 'UNAVAILABLE', getSnapshot: async () => 'UNAVAILABLE' };
 const unavailableRevocations: RevocationSource = { activeFor: async () => 'UNAVAILABLE' };
-const rejectAll: HostVerifier = () => null;
+const ingressSecrets = parseIngressSecrets(process.env[INGRESS_SECRETS_ENV]);
 
-const deps: Deps = { store: unavailableStore, revocations: unavailableRevocations, verifyHost: rejectAll, now: () => Date.now() };
+const deps: Deps = { store: unavailableStore, revocations: unavailableRevocations, verifyHost: createHostVerifier(ingressSecrets, () => Date.now()), now: () => Date.now() };
 const configured = false;
 
 const port = Number(process.env['PORT'] ?? 4320);
@@ -35,5 +36,5 @@ const server = createServer((req, res) => {
 server.headersTimeout = 10_000;
 server.requestTimeout = 15_000;
 server.maxHeadersCount = 64;
-server.listen(port, () => { console.log(JSON.stringify({ msg: 'snapshot server listening', port, configured })); });
+server.listen(port, () => { console.log(JSON.stringify({ msg: 'snapshot server listening', port, configured, ingressSecrets: ingressSecrets.length })); });
 for (const sig of ['SIGTERM', 'SIGINT'] as const) process.on(sig, () => { server.close(() => process.exit(0)); setTimeout(() => process.exit(0), 5000).unref(); });
