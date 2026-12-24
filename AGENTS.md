@@ -6,3 +6,4 @@
 - Public repo: no secrets, no real data, no PHI, no account ids, IPs or emails. Providers stay mock. Evidence labels only.
 - Shared code lives once in `kiorly-ui-components`, `kiorly-backend-components`, `kiorly-contracts`; never copy it here.
 - No destructive operation on shared or production data without separate founder approval (P7).
+- **Global Agent Operating Policy v1.0 (GAOP, founder P0 policy, 24 Dec 2026):** follow `_docs/governance/GLOBAL_AGENT_OPERATING_POLICY.md` in `mshall/kiorly-clinic` (https://github.com/mshall/kiorly-clinic/blob/main/_docs/governance/GLOBAL_AGENT_OPERATING_POLICY.md). Linked by version, never copied; if unreachable, use its 12 rules in section 2.
