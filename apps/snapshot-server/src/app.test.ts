@@ -63,10 +63,37 @@ describe('readiness reflects the real store and revocation freshness', () => {
   });
   it('probes and metrics never answer a request that carries any ingress header (a visitor cannot reach them through the edge)', async () => {
     const w = await world(); await w.beat();
-    for (const p of ['/readyz', '/healthz', '/metrics']) {
+    for (const p of ['/readyz', '/healthz', '/metrics', '/__capabilities']) {
       expect((await w.get(T_HOST_A, p)).status).toBe(404); // signed edge request for a visitor path of that name
       expect((await w.get(null, p, { 'x-kiorly-edge-sig': 'x' })).status).toBe(421); // any ingress header means edge traffic, which must verify
     }
+  });
+});
+
+describe('/__capabilities (internal-only capability document)', () => {
+  it('answers a request without ingress headers: build-time constant, revalidated cache, 304 on a held validator, HEAD has no body', async () => {
+    const w = await world();
+    const r = await w.get(null, '/__capabilities');
+    expect(r.status).toBe(200);
+    expect(r.headers['cache-control']).toBe('no-cache');
+    expect(r.headers['content-type']).toContain('application/json');
+    expect(JSON.parse(r.body)).toMatchObject({ contract: 'kiorly.provider-sites.renderer-capabilities.v1', snapshotSchemaMax: 1, snapshotSchemaVersions: [1], features: { theme: true, business: true } });
+    expect(r.body).not.toMatch(/kiorly\.eg|kx-|secret|siteRef|host/i);
+    const cond = await w.get(null, '/__capabilities', { 'if-none-match': r.headers['etag'] as string });
+    expect(cond).toMatchObject({ status: 304, body: '' });
+    expect(await w.get(null, '/__capabilities', { 'if-none-match': '"other"' })).toMatchObject({ status: 200 });
+    expect(await w.get(null, '/__capabilities', {}, 'HEAD')).toMatchObject({ status: 200, body: '' });
+    expect((await w.get(null, '/__capabilities', {}, 'POST')).status).toBe(405);
+  });
+  it('is not reachable through the edge: an edge-signed request is a visitor path (404), a bad edge header is 421, nothing in a query or forwarded header reopens it', async () => {
+    const w = await world(); await w.beat();
+    expect((await w.get(T_HOST_A, '/__capabilities')).status).toBe(404);
+    expect((await w.get(T_HOST_A, '/__capabilities?x=1')).status).toBe(404);
+    expect((await w.get(null, '/__capabilities', { 'x-kiorly-edge-sig': 'x' })).status).toBe(421);
+    expect((await w.get(null, '/__capabilities', { 'X-Kiorly-Edge-Id': 'e' })).status).toBe(421);
+    // forwarded headers do not make it internal or external: only the ingress prefix decides, as for /healthz
+    expect((await w.get(T_HOST_A, '/__capabilities', { 'x-forwarded-for': '10.0.0.1' })).status).toBe(404);
+    expect(w.rt.metrics.render()).not.toMatch(/__capabilities/);
   });
 });
 
