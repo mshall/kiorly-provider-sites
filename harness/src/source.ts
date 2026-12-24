@@ -29,7 +29,7 @@ const clone = <T>(x: T): T => JSON.parse(JSON.stringify(x)) as T;
 
 /** Authoritative store + signer + distribution (design 2.2 and 2.3). The signer key is held here only; renderers get public keys. */
 export class Source {
-  state: ShardState = { siteEpoch: {}, domainEpoch: {}, consent: {}, takedown: {}, globalEpoch: 0 };
+  state: ShardState = { siteEpoch: {}, domainEpoch: {}, consent: {}, takedown: {}, globalEpoch: 0, suspension: {}, entitlement: {} };
   signerUp = true;
   /** True = the full-state endpoint is unreachable for every renderer (docs may still arrive by push or poll). */
   stateFetchDown = false;

@@ -11,7 +11,7 @@ const nonVacuous = (r: ScenarioResult): void => {
 };
 
 describe('budgets under normal conditions (N), REVALIDATE_ALWAYS', () => {
-  it('SEC (suspend, takedown, consent withdrawal, host reassignment): max <= 10 s, p99 <= 5 s, zero leaks (A1)', () => {
+  it('SEC (suspend, takedown, consent withdrawal, host reassignment, entitlement lapse, unpublish): max <= 10 s, p99 <= 5 s, zero leaks (A1)', () => {
     const r = runScenario({ name: 'n-sec', cls: 'SEC', condition: 'N', events: N });
     nonVacuous(r);
     const m = r.evidence.metrics;
@@ -23,18 +23,21 @@ describe('budgets under normal conditions (N), REVALIDATE_ALWAYS', () => {
     expect(m.heartbeatViolations).toBe(0);
     expect(r.control.probes).toBeGreaterThan(1_000);
     expect(m.falseDenyCount).toBe(0); // A13: no false deny in steady state
-  });
-
-  it('ENT (entitlement lapse): max <= 60 s (A5), and in fact inside the stricter 10 s the contract assigns to a lapse', () => {
-    const r = runScenario({ name: 'n-ent', cls: 'ENT', condition: 'N', events: N });
-    nonVacuous(r);
-    expect(r.evidence.verdict).toBe('PASS');
-    expect(r.evidence.metrics.max).toBeLessThanOrEqual(NORMAL_PROPAGATION_MS);
-    expect(r.evidence.metrics.max).toBeLessThanOrEqual(REVOCATION_PROPAGATION_MS);
+    // H2 (decided): lapse and unpublish are in this class, and the contract gives every SEC event the same 10 s.
+    const kinds = new Set(r.events.map((e) => e.spec.commit.kind));
+    expect(kinds.has('lapse') && kinds.has('unpublish')).toBe(true);
     expect(r.events.every((e) => e.spec.contractMs === REVOCATION_PROPAGATION_MS)).toBe(true);
   });
 
-  it('CONTENT (unpublish, edit): max <= 60 s (A4)', () => {
+  it('ENT (entitlement restored to ACTIVE, a grant): max <= 60 s (A5); the restore is seen only once the state says ACTIVE', () => {
+    const r = runScenario({ name: 'n-ent', cls: 'ENT', condition: 'N', events: N });
+    nonVacuous(r); // every node answered a denial for the lapsed site before the grant
+    expect(r.evidence.verdict).toBe('PASS');
+    expect(r.evidence.metrics.max).toBeLessThanOrEqual(NORMAL_PROPAGATION_MS);
+    expect(r.events.every((e) => e.spec.contractMs === NORMAL_PROPAGATION_MS)).toBe(true);
+  });
+
+  it('CONTENT (edit): max <= 60 s (A4)', () => {
     const r = runScenario({ name: 'n-content', cls: 'CONTENT', condition: 'N', events: N });
     nonVacuous(r);
     expect(r.evidence.verdict).toBe('PASS');
@@ -65,10 +68,10 @@ describe('delayed events (D)', () => {
     expect(r.evidence.metrics.max).toBeLessThanOrEqual(REVOCATION_PROPAGATION_MS);
   });
 
-  it('signer paused for 3 heartbeats (6 s): events still inside 10 s and no site is denied (T13: validity covers 3 missed beats)', () => {
+  it('signer paused for 2 heartbeats (4 s): events still inside 10 s and no site is denied (T13; the H3 reserve shortened the tolerance from 6 s to 4 s)', () => {
     const r = runScenario({
       name: 'd-signer-pause', cls: 'SEC', condition: 'D', events: N,
-      faults: (w, t) => { w.clock.after(t.firstEventMs - w.clock.now() + 20_000, () => { w.source.pausedUntilMs = w.clock.now() + 6_000; }); },
+      faults: (w, t) => { w.clock.after(t.firstEventMs - w.clock.now() + 20_000, () => { w.source.pausedUntilMs = w.clock.now() + 4_000; }); },
     });
     expect(r.evidence.verdict).toBe('PASS');
     expect(r.evidence.metrics.falseDenyCount).toBe(0);
@@ -131,8 +134,8 @@ describe('outage and partition (O, P)', () => {
 });
 
 describe('epoch is the control, not purge', () => {
-  it('entitlement lapse with purge down still meets the contract 10 s (siteEpoch forces a re-render that sees the lapse)', () => {
-    const r = runScenario({ name: 'o-ent-purge-down', cls: 'ENT', condition: 'O', events: N, targetMs: REVOCATION_PROPAGATION_MS, world: { purgeLatencyMs: null } });
+  it('entitlement lapse with purge down meets 10 s (siteEpoch and the state entitlement entry deny without any purge)', () => {
+    const r = runScenario({ name: 'o-ent-purge-down', cls: 'SEC', condition: 'O', events: N, kinds: ['lapse'], world: { purgeLatencyMs: null } });
     expect(r.evidence.verdict).toBe('PASS');
   });
 });
@@ -160,17 +163,20 @@ describe('negative control: the harness must be able to fail', () => {
   });
 });
 
-describe('contract versus design on unpublish (finding)', () => {
-  const base = { cls: 'CONTENT' as const, condition: 'N' as const, events: N, kinds: ['unpublish' as const], world: { purgeLatencyMs: null } };
-  it('as a pure CONTENT event (design 2.2) with purge down it takes up to the renderer TTL: inside 60 s, outside the contract 10 s', () => {
-    const r = runScenario({ ...base, name: 'u-content' });
+describe('H2: unpublish is a 10 s SECURITY revocation and bumps siteEpoch', () => {
+  const base = { cls: 'SEC' as const, condition: 'O' as const, events: N, kinds: ['unpublish' as const] };
+  it('with purge down unpublish meets 10 s because it bumps siteEpoch (the epoch, not purge, is the control)', () => {
+    const r = runScenario({ ...base, name: 'u-epoch', world: { purgeLatencyMs: null } });
+    nonVacuous(r);
     expect(r.evidence.verdict).toBe('PASS');
-    expect(r.events.every((e) => e.spec.contractMs === REVOCATION_PROPAGATION_MS)).toBe(true);
-    const strict = runScenario({ ...base, name: 'u-content-10', targetMs: REVOCATION_PROPAGATION_MS });
-    expect(strict.evidence.verdict).toBe('FAIL');
+    expect(r.events.every((e) => e.spec.contractMs === REVOCATION_PROPAGATION_MS && e.spec.targetMs === REVOCATION_PROPAGATION_MS)).toBe(true);
   });
-  it('bumping siteEpoch on unpublish moves it onto the revocation channel and meets the contract 10 s with purge down', () => {
-    const r = runScenario({ ...base, name: 'u-epoch', targetMs: REVOCATION_PROPAGATION_MS, world: { purgeLatencyMs: null, unpublishBumpsEpoch: true } });
-    expect(r.evidence.verdict).toBe('PASS');
+  it('NEGATIVE: an unpublish that does not bump siteEpoch takes up to the 30 s renderer TTL with purge down and FAILS the 10 s bound', () => {
+    // Probed as CONTENT (5 s resolution, long horizon) with the 10 s contract target: the run must reach its clean answers to produce numbers.
+    const r = runScenario({ ...base, cls: 'CONTENT', condition: 'N', name: 'u-no-epoch', targetMs: REVOCATION_PROPAGATION_MS, world: { purgeLatencyMs: null, unpublishBumpsEpoch: false } });
+    nonVacuous(r);
+    expect(r.evidence.verdict).toBe('FAIL');
+    expect(r.evidence.metrics.leakCount).toBeGreaterThan(0);
+    expect(r.evidence.metrics.max).toBeLessThanOrEqual(NORMAL_PROPAGATION_MS); // still inside the ordinary 60 s, which is why the contract reading matters
   });
 });

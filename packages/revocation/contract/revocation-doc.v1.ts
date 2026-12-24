@@ -37,7 +37,31 @@ export interface ShardState {
   consent: Record<string, { version: number; state: 'ACTIVE' | 'WITHDRAWN' }>;
   takedown: Record<string, { class: 'SITE' | 'HOST' | 'TENANT'; reason: 'POLICY' | 'ABUSE' | 'LEGAL' | 'SECURITY' | 'OTHER' }>;
   globalEpoch: number;
+  /**
+   * v1.1 (additive, finding H4). Sites suspended by the operator, keyed by site id. Absent means none, so a v1.0 state hashes exactly as before.
+   * Unlike `takedown` (emergency, scoped SITE, HOST or TENANT) this is the ordinary, reversible suspension.
+   */
+  suspension?: Record<string, { reason: 'POLICY' | 'ABUSE' | 'LEGAL' | 'SECURITY' | 'NON_PAYMENT' | 'OTHER' }>;
+  /**
+   * v1.1 (additive, finding H4). Entitlement exceptions only: a site listed here is NOT entitled. ACTIVE sites are not listed, so a restore
+   * deletes the entry. A renderer must apply this on every request, before any cached object (a cached copy never proves entitlement).
+   */
+  entitlement?: Record<string, 'LAPSED' | 'SUSPENDED'>;
 }
+
+/** Version of the `ShardState` shape. 1.1 only adds optional fields to 1.0; readers of 1.0 states treat the new fields as empty. */
+export const SHARD_STATE_VERSION = '1.1';
+export const SHARD_STATE_FIELDS = ['siteEpoch', 'domainEpoch', 'consent', 'takedown', 'globalEpoch', 'suspension', 'entitlement'] as const;
+
+/** Timing rules that close findings H3 and H5 (design 2.4, 5.2). All are inside the 10 s revocation bound. */
+/** The renderer stops trusting a doc this long BEFORE `validUntil` by its own clock, so a clock that runs slow by up to the alarm margin plus delivery still ends by 10 s. */
+export const AUTHORITY_RESERVE_MS = 1_000;
+/** A doc that looks issued more than this in the future of the node clock means the node clock is slow (a doc cannot be issued before it is delivered). */
+export const SKEW_ALARM_SLOW_MS = 500;
+/** Delivery latency the design budgets for push (p99) and for the poll fallback; the bound below holds up to this value. */
+export const MAX_DELIVERY_MS = 2_050;
+/** After a doc announces a new `stateRoot`, the renderer may keep its previous state for this long while the full fetch is outstanding, then it denies (H5). */
+export const UNSYNC_GRACE_MS = 2_000;
 
 const DOC_FIELDS = ['v', 'seq', 'prevHash', 'issuedAt', 'validUntil', 'stateRoot', 'shard', 'keyId'] as const;
 const HASH = /^sha256:[0-9a-f]{64}$/;
@@ -160,5 +184,60 @@ export const stateMatchesRoot = (doc: RevocationDoc, localState: ShardState): bo
 /**
  * Heartbeat dead-man switch: state is authoritative only while the newest accepted doc is fresh. The bound is `validUntil + skew`,
  * at most 8 s + 2 s = 10 s after issue, even if the revocation source is unreachable (A3, T5).
+ * @deprecated UNSAFE for slow clocks (finding H3): it spends the 2 s skew budget on top of the 8 s validity, so a node whose clock runs slow by L
+ * serves until 10 s + L after issue. Kept only so the old contract vectors still run; renderers MUST use `isAuthoritativeSkewSafe`.
  */
 export const isAuthoritative = (doc: RevocationDoc, nowMs: number): boolean => nowMs <= doc.validUntil + SKEW_BUDGET_MS;
+
+/** Heartbeat dead-man switch with the skew budget INSIDE the 10 s bound (H3): the node clock must be at least `AUTHORITY_RESERVE_MS` before `validUntil`. */
+export const isAuthoritativeSkewSafe = (doc: RevocationDoc, nodeNowMs: number): boolean => nodeNowMs <= doc.validUntil - AUTHORITY_RESERVE_MS;
+
+/** Age of a doc on the node clock at the moment it arrives. True delivery time is never negative, so a negative value is the node clock lagging. */
+export const observedAgeMs = (doc: RevocationDoc, nodeNowMs: number): number => nodeNowMs - doc.issuedAt;
+/** True when the node clock is slow enough that the skew-safe rule alone could exceed 10 s. The renderer then denies (`CLOCK_SKEW`) until a doc looks sane again. */
+export const clockSlowAlarm = (ageMs: number): boolean => ageMs < -SKEW_ALARM_SLOW_MS;
+
+/**
+ * Worst serving time after issue, in true time, for a node whose clock lags by `slowByMs` and a doc that took `deliveryMs` to arrive.
+ * `null` = the alarm fires and the node denies. Used to state the H3 bound as arithmetic that tests pin.
+ */
+export function worstServeAfterIssueMs(slowByMs: number, deliveryMs: number): number | null {
+  if (clockSlowAlarm(deliveryMs - slowByMs)) return null;
+  return MAX_VALIDITY_MS - AUTHORITY_RESERVE_MS + Math.max(0, slowByMs);
+}
+
+/**
+ * Direction of the `siteEpoch` comparison (finding H4). A rendered object embeds the site epoch it was rendered under; it is current only while
+ * `embedded >= stateEpoch`. Epochs only grow, so a bump (`stateEpoch` larger than the embedded value) invalidates every older object.
+ * The design text `siteEpoch >= embedded epoch` reads the other way and would invalidate nothing after a bump; this function is the binding reading.
+ */
+export const isSiteEpochCurrent = (embeddedEpoch: number, stateEpoch: number | undefined): boolean => embeddedEpoch >= (stateEpoch ?? 0);
+
+/** H5: how long a renderer may serve its previous state while the state for the newest `stateRoot` is not yet loaded. */
+export const unsyncExpired = (unsyncedSinceMs: number | null, nowMs: number, graceMs: number = UNSYNC_GRACE_MS): boolean => unsyncedSinceMs !== null && nowMs - unsyncedSinceMs > graceMs;
+
+export type SiteDenyReason = 'TAKEDOWN' | 'SUSPENDED' | 'ENTITLEMENT_LAPSED';
+/**
+ * Per-request state check (H4). Entitlement and suspension are state, so they apply to cached objects too. Unknown shape fails closed:
+ * an entitlement value other than a known string cannot be read as ACTIVE because ACTIVE sites are simply absent from the map.
+ */
+export function siteDenyReason(s: ShardState, id: { siteId: string; host: string; tenantTag: string }): SiteDenyReason | null {
+  if (`site:${id.siteId}` in s.takedown || `host:${id.host}` in s.takedown || `tenant:${id.tenantTag}` in s.takedown) return 'TAKEDOWN';
+  if (s.suspension && id.siteId in s.suspension) return 'SUSPENDED';
+  if (s.entitlement && id.siteId in s.entitlement) return 'ENTITLEMENT_LAPSED';
+  return null;
+}
+
+/** Shape check for v1.0 and v1.1 states: unknown fields are refused, the v1.1 maps are optional. */
+export function validateShardStateShape(input: unknown): { ok: true } | { ok: false; errors: string[] } {
+  if (input === null || typeof input !== 'object' || Array.isArray(input)) return { ok: false, errors: ['$: object required'] };
+  const o = input as Record<string, unknown>;
+  const errors: string[] = [];
+  for (const k of Object.keys(o)) if (!(SHARD_STATE_FIELDS as readonly string[]).includes(k)) errors.push(`$.${k}: unknown field`);
+  for (const k of ['siteEpoch', 'domainEpoch', 'consent', 'takedown'] as const) if (typeof o[k] !== 'object' || o[k] === null || Array.isArray(o[k])) errors.push(`$.${k}: object required`);
+  if (!isInt(o['globalEpoch'], 0)) errors.push('$.globalEpoch: integer >= 0');
+  for (const k of ['suspension', 'entitlement'] as const) if (k in o && (typeof o[k] !== 'object' || o[k] === null || Array.isArray(o[k]))) errors.push(`$.${k}: object required`);
+  const ent = o['entitlement'];
+  if (ent && typeof ent === 'object') for (const [site, v] of Object.entries(ent)) if (v !== 'LAPSED' && v !== 'SUSPENDED') errors.push(`$.entitlement.${site}: LAPSED or SUSPENDED only (ACTIVE sites are absent)`);
+  return errors.length ? { ok: false, errors } : { ok: true };
+}

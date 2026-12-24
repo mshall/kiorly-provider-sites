@@ -7,6 +7,7 @@ export const isStaleFor = (kind: EventKind, c: Commit): ((r: Resp, path: string)
     case 'consent': return (r, path) => path !== '/' || (r.body?.media.includes(c.mediaRef) ?? false);
     case 'reassign': return (r) => r.body?.tenantTag === c.tenantTag;
     case 'edit': return (r) => (r.body?.version ?? 0) < (c.newVersion ?? 0);
+    case 'restore': return (r) => r.status !== 200; // a grant: before it lands every answer is a denial (observer runs with `invert`)
     default: return () => true; // any 200 after a suspend, takedown, lapse or unpublish is stale
   }
 };
