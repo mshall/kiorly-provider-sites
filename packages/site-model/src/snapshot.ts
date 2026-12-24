@@ -1,5 +1,7 @@
 import { contentHash, type Json } from './canonical.js';
 import { scanForbidden } from './forbidden.js';
+import { validateTheme, type SnapshotTheme } from './appearance.js';
+import { validateBusiness, type SnapshotBusiness } from './business.js';
 
 /** Published-snapshot contract, version 1. A snapshot is the public projection of a site: immutable, versioned, content-addressed. */
 export const SNAPSHOT_SCHEMA_VERSION = 1;
@@ -35,6 +37,10 @@ export interface PublishedSnapshot {
   entitlement: { state: 'ACTIVE'; capabilities: string[] };
   title: string;
   description?: string;
+  /** Catalogue ids of the provider's template, palette, font pair and radius (appearance catalogue v1). Absent: the renderer's default look. */
+  theme?: SnapshotTheme;
+  /** Phone, address and opening hours. The renderer shows exactly these and derives the page's JSON-LD from exactly these. */
+  business?: SnapshotBusiness;
   pages: SnapshotPage[];
 }
 
@@ -49,7 +55,7 @@ const CAPABILITY = /^site\.[a-z_]+$/;
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 const HTTPS = /^https:\/\/[^\s/]+(\/[^\s]*)?$/;
 
-const TOP_KEYS = ['schemaVersion', 'kind', 'publicRef', 'publicationVersion', 'locale', 'canonicalHost', 'publishedAt', 'validUntil', 'entitlement', 'title', 'description', 'pages'];
+const TOP_KEYS = ['schemaVersion', 'kind', 'publicRef', 'publicationVersion', 'locale', 'canonicalHost', 'publishedAt', 'validUntil', 'entitlement', 'title', 'description', 'theme', 'business', 'pages'];
 const PAGE_KEYS = ['path', 'title', 'description', 'blocks'];
 const BLOCK_KEYS: Record<string, string[]> = {
   heading: ['type', 'level', 'text'],
@@ -121,6 +127,8 @@ export function validateSnapshot(input: unknown): ValidationResult<PublishedSnap
   }
   if (!str(input['title'], 300)) errors.push('$.title: required string');
   if (input['description'] !== undefined && !str(input['description'], 1000)) errors.push('$.description: string up to 1000');
+  if (input['theme'] !== undefined) errors.push(...validateTheme(input['theme'], input['locale']));
+  if (input['business'] !== undefined) errors.push(...validateBusiness(input['business']));
   const pages = input['pages'];
   if (!Array.isArray(pages) || pages.length === 0 || pages.length > MAX_PAGES) errors.push(`$.pages: 1 to ${MAX_PAGES} pages`);
   else {

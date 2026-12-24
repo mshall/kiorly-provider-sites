@@ -2,7 +2,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { SITE_CSS, SITE_CSS_PATH } from './site-css.js';
+import { SITE_CSS_PATH, SITE_STRUCTURE_CSS } from './site-css.js';
 import { SITE_TOKENS_CSS, SITE_TOKENS_SOURCE } from './site-tokens.generated.js';
 
 const pkg = resolve(fileURLToPath(new URL('.', import.meta.url)), '..');
@@ -38,7 +38,7 @@ describe('site tokens: drift against canonical @kiorly/ui-components', () => {
 });
 
 describe('site stylesheet', () => {
-  const structure = SITE_CSS.slice(SITE_TOKENS_CSS.length);
+  const structure = SITE_STRUCTURE_CSS;
   it('uses only tokens it defines and no literal colours, imports, urls or scripts', () => {
     const defined = decls(SITE_TOKENS_CSS);
     for (const m of structure.matchAll(/var\((--kx-[a-z0-9-]+)\)/g)) expect(defined.has(m[1]!), m[1]).toBe(true);

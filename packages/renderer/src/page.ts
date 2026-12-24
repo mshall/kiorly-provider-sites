@@ -1,4 +1,6 @@
 import type { PublishedSnapshot, SnapshotBlock } from '@kiorly/provider-sites-site-model';
+import { templateById } from '@kiorly/provider-sites-site-model';
+import { renderDetails, safeJson, structuredData } from './details.js';
 import { directionOf, type DirectionOverrides } from './direction.js';
 import { escapeHtml } from './escape.js';
 import { SITE_CSS_PATH } from './site-css.js';
@@ -36,6 +38,19 @@ function block(b: SnapshotBlock, denied: ReadonlySet<string>): string {
   }
 }
 
+/** `data-kx-*` attributes of the provider's theme. Values come from the approved catalogue (the snapshot validator enforces it) and are escaped anyway; an id the catalogue does not know paints nothing. */
+function themeAttributes(snapshot: PublishedSnapshot): string {
+  const t = snapshot.theme;
+  if (!t) return '';
+  const layout = templateById(t.template)?.layout;
+  return [
+    layout ? ` data-kx-template="${layout}"` : '',
+    ` data-kx-palette="${escapeHtml(t.palette)}"`,
+    ` data-kx-font="${escapeHtml(t.fontPair)}"`,
+    ` data-kx-radius="${escapeHtml(t.radius)}"`,
+  ].join('');
+}
+
 /** Server-rendered HTML for one page of a snapshot. Returns null when the page does not exist. No script, no inline style, every text escaped. */
 export function renderPage(snapshot: PublishedSnapshot, path: string, opts: RenderOptions = {}): string | null {
   const page = snapshot.pages.find((p) => p.path === path);
@@ -48,12 +63,19 @@ export function renderPage(snapshot: PublishedSnapshot, path: string, opts: Rend
     const href = safeUrl(p.path);
     return href ? [`<li><a href="${escapeHtml(href)}"${p.path === path ? ' aria-current="page"' : ''}>${escapeHtml(p.title)}</a></li>`] : [];
   });
+  const canonical = `https://${snapshot.canonicalHost}${page.path}`;
+  const pageTitle = `${page.title} | ${snapshot.title}`;
+  const details = renderDetails(snapshot, words);
   return [
     '<!doctype html>',
-    `<html lang="${escapeHtml(snapshot.locale)}" dir="${dir}"><head><meta charset="utf-8">`,
+    `<html lang="${escapeHtml(snapshot.locale)}" dir="${dir}"${themeAttributes(snapshot)}><head><meta charset="utf-8">`,
     `<meta name="viewport" content="width=device-width, initial-scale=1">`,
-    `<title>${escapeHtml(page.title)} | ${escapeHtml(snapshot.title)}</title>`,
+    `<title>${escapeHtml(pageTitle)}</title>`,
     desc ? `<meta name="description" content="${escapeHtml(desc)}">` : '',
+    `<link rel="canonical" href="${escapeHtml(canonical)}">`,
+    `<meta property="og:type" content="website"><meta property="og:url" content="${escapeHtml(canonical)}"><meta property="og:title" content="${escapeHtml(pageTitle)}"><meta property="og:site_name" content="${escapeHtml(snapshot.title)}">`,
+    desc ? `<meta property="og:description" content="${escapeHtml(desc)}">` : '',
+    `<script type="application/ld+json">${safeJson(structuredData(snapshot))}</script>`,
     `<link rel="stylesheet" href="${SITE_CSS_PATH}">`,
     '</head><body>',
     `<a class="kx-skip" href="#main">${escapeHtml(words.skipToContent)}</a>`,
@@ -62,6 +84,6 @@ export function renderPage(snapshot: PublishedSnapshot, path: string, opts: Rend
     '</header>',
     '<main class="kx-main" id="main" tabindex="-1">',
     page.blocks.map((b) => block(b, denied)).join(''),
-    `</main><footer class="kx-footer"><p>${escapeHtml(snapshot.title)}</p></footer></body></html>`,
+    `</main><footer class="kx-footer"><p>${escapeHtml(snapshot.title)}</p>${details ?? ''}</footer></body></html>`,
   ].join('');
 }

@@ -12,3 +12,10 @@ export {
 } from './entitlement.js';
 export type { SiteCapability, EntitlementSource, EntitlementState, SkuDefinition, EntitlementGrant, EntitlementView } from './entitlement.js';
 export * from './hygiene/index.js';
+export {
+  APPEARANCE_CATALOG_VERSION, PRODUCT_KEYS, TEMPLATES, PALETTES, FONT_PAIRS, RADII, THEME_KEYS,
+  templateById, paletteById, fontPairById, contrastRatio, onColor, validateTheme,
+} from './appearance.js';
+export type { ProductKey, TemplateLayout, TemplateDef, PaletteDef, FontPairDef, Radius, SnapshotTheme } from './appearance.js';
+export { BUSINESS_VERTICALS, WEEKDAYS, validateBusiness } from './business.js';
+export type { BusinessVertical, Weekday, SnapshotAddress, SnapshotOpeningHours, SnapshotBusiness } from './business.js';

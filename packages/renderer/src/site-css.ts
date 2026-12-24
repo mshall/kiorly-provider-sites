@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { SITE_TOKENS_CSS } from './site-tokens.generated.js';
+import { THEME_CSS } from './theme-css.js';
 
 /** Structural rules only. Every colour, size and font comes from a canonical token (see site-tokens.generated.ts). Logical properties, so RTL needs no second sheet. */
 const STRUCTURE = `
@@ -21,9 +22,22 @@ a:focus-visible,main:focus-visible{outline:var(--kx-focus-width) solid var(--kx-
 .kx-main{padding-block:var(--kx-space-8)}
 .kx-main img{max-inline-size:100%;block-size:auto;border-radius:var(--kx-radius-sm)}
 .kx-footer{border-block-start:1px solid var(--kx-border);color:var(--kx-text)}
+.kx-details{margin-block-start:var(--kx-space-4)}
+.kx-details h2{font-size:var(--kx-text-2xl);line-height:var(--kx-leading-2xl);margin-block:0 var(--kx-space-3)}
+.kx-details h3{margin-block:var(--kx-space-4) var(--kx-space-2)}
+.kx-address{font-style:normal}
+.kx-address span{display:block}
+.kx-phone a{display:inline-block;min-block-size:var(--kx-touch-min);line-height:var(--kx-touch-min)}
+.kx-hours{margin:0}
+.kx-hours div{display:flex;flex-wrap:wrap;gap:var(--kx-space-2) var(--kx-space-4);padding-block:var(--kx-space-2)}
+.kx-hours dt{font-weight:600}
+.kx-hours dd{margin:0}
 `.replace(/\n/g, '');
 
-export const SITE_CSS = `${SITE_TOKENS_CSS}${STRUCTURE}\n`;
+/** Structure rules alone (no literal colour, no font name): what the stylesheet tests hold to the token-only rule. */
+export const SITE_STRUCTURE_CSS = STRUCTURE;
+/** Tokens, then the approved-catalogue theme layer (the only literal colours), then structure. The same bytes for every site. */
+export const SITE_CSS = `${SITE_TOKENS_CSS}${THEME_CSS}${STRUCTURE}\n`;
 const HASH = createHash('sha256').update(SITE_CSS).digest('hex').slice(0, 12);
 /** Content-hashed, so the `STATIC_ASSET` immutable cache policy is safe: a changed sheet is a new URL. The same for every site (no tenant data). */
 export const SITE_CSS_PATH = `/_kx/site.${HASH}.css`;

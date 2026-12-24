@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SITE_CSS } from './site-css.js';
+import { SITE_CSS, SITE_STRUCTURE_CSS } from './site-css.js';
 import { SITE_TOKENS_CSS } from './site-tokens.generated.js';
 
 /**
@@ -65,7 +65,7 @@ describe('WCAG 2.2 AA contrast of the site stylesheet tokens', () => {
     expect(lines.filter((t) => !covered.has(t))).toEqual([]);
   });
   it('the sheet declares no literal colour outside the tokens', () => {
-    const structure = SITE_CSS.slice(SITE_TOKENS_CSS.length);
+    const structure = SITE_STRUCTURE_CSS;
     expect(structure).not.toMatch(/#[0-9a-f]{3,8}\b|rgb\(|hsl\(/i);
   });
 });
