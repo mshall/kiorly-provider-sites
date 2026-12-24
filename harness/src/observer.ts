@@ -18,6 +18,8 @@ export interface EventSpec {
   intervalMs: number;
   convergeN: number;
   isStale: (r: Resp, path: string) => boolean;
+  /** Grant events (an entitlement restore): the pre-event answer is a denial, so `isStale` is also evaluated for non-200 answers. */
+  invert?: boolean;
 }
 
 export interface Sample { t: number; status: number; stale: boolean; reason: string; tenantTag?: string }
@@ -47,7 +49,7 @@ export function watch(world: World, spec: EventSpec, onDone: (r: EventResult) =>
         const sentAt = clock.now();
         node.handle({ host: spec.commit.host, path }, (r) => {
           const t = clock.now();
-          const stale = r.status === 200 && spec.isStale(r, path);
+          const stale = (r.status === 200 || spec.invert === true) && spec.isStale(r, path);
           rec.samples.push({ t: sentAt, status: r.status, stale, reason: r.meta.reason, ...(r.body ? { tenantTag: r.body.tenantTag } : {}) });
           // Heartbeat dead-man bound (A3, T5): a renderer must never answer 200 later than validUntil + skew of the newest doc it accepted.
           if (node.kind === 'renderer' && r.status === 200 && r.meta.authUntilMs !== undefined && t > r.meta.authUntilMs + SKEW_BUDGET_MS) violations += 1;

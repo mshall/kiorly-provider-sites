@@ -7,8 +7,12 @@ import { World, type Commit, type Site, type WorldOptions } from './world.js';
 import type { EventClass, EventKind, Resp } from './types.js';
 
 export const CLASS_TARGET_MS: Record<EventClass, number> = { SEC: REVOCATION_PROPAGATION_MS, ENT: NORMAL_PROPAGATION_MS, CONTENT: NORMAL_PROPAGATION_MS };
+/**
+ * Class of each event (finding H2, decided): suspension, takedown, consent withdrawal, reassignment, entitlement LAPSE and UNPUBLISH are
+ * SECURITY-class (10 s). ENT is the grant direction (entitlement restored, 60 s) and CONTENT is an ordinary edit (60 s).
+ */
 export const KINDS_BY_CLASS: Record<EventClass, EventKind[]> = {
-  SEC: ['suspend', 'takedown', 'consent', 'reassign'], ENT: ['lapse'], CONTENT: ['unpublish', 'edit'],
+  SEC: ['suspend', 'takedown', 'consent', 'reassign', 'lapse', 'unpublish'], ENT: ['restore'], CONTENT: ['edit'],
 };
 
 export interface ScenarioConfig {
@@ -44,6 +48,7 @@ const isStaleFor = (kind: EventKind, c: Commit): ((r: Resp, path: string) => boo
     case 'consent': return (r, path) => path !== '/' || (r.body?.media.includes(c.mediaRef) ?? false);
     case 'reassign': return (r) => r.body?.tenantTag === c.tenantTag;
     case 'edit': return (r) => (r.body?.version ?? 0) < (c.newVersion ?? 0);
+    case 'restore': return (r) => r.status !== 200; // before the grant lands every answer is a denial
     default: return () => true; // any 200 after a suspend, takedown, lapse or unpublish is stale
   }
 };
@@ -53,7 +58,7 @@ export function specFor(id: string, cls: EventClass, c: Commit, targetOverride?:
   return {
     id, cls, commit: c, targetMs: targetOverride ?? CLASS_TARGET_MS[cls], contractMs: c.event ? propagationDeadlineMs(c.event) : null,
     paths: c.kind === 'consent' ? ['/', `/media/${c.mediaRef}`] : ['/'],
-    intervalMs: content ? 5_000 : 500, convergeN: content ? 5 : 20, isStale: isStaleFor(c.kind, c),
+    intervalMs: content ? 5_000 : 500, convergeN: content ? 5 : 20, isStale: isStaleFor(c.kind, c), ...(c.kind === 'restore' ? { invert: true } : {}),
   };
 }
 
@@ -65,6 +70,7 @@ function act(w: World, kind: EventKind, site: Site, other: Site | null): Commit 
     case 'lapse': return w.lapse(site);
     case 'unpublish': return w.unpublish(site);
     case 'edit': return w.edit(site);
+    case 'restore': return w.restore(site);
     case 'reassign': return w.reassign(site, other ? other.siteId : null);
   }
 }
@@ -85,6 +91,7 @@ export function runScenario(cfg: ScenarioConfig): ScenarioResult {
   for (let i = 0; i < cfg.events; i++) {
     const kind = kinds[i % kinds.length] as EventKind;
     const site = w.addSite();
+    if (kind === 'restore') w.lapse(site); // the grant is measured against a site that is already lapsed everywhere
     sites.push({ site, other: kind === 'reassign' ? w.addSite() : null, kind });
   }
   w.warmup(2_000);
@@ -102,7 +109,7 @@ export function runScenario(cfg: ScenarioConfig): ScenarioResult {
   sites.forEach(({ site, other, kind }, i) => {
     const at = firstEventMs + i * stagger;
     lastEventT = at;
-    w.clock.after(at - w.clock.now() - 1_500, () => prime(w, site, (r) => { primed.total += 1; if (r.status === 200) primed.ok += 1; if (r.meta.stale) primed.stale += 1; }));
+    w.clock.after(at - w.clock.now() - 1_500, () => prime(w, site, (r) => { primed.total += 1; if ((r.status === 200) !== (kind === 'restore')) primed.ok += 1; if (r.meta.stale) primed.stale += 1; }));
     w.clock.after(at - w.clock.now(), () => {
       const c = act(w, kind, site, other);
       watch(w, specFor(`${cfg.name}#${i}`, cfg.cls, c, cfg.targetMs), (r) => results.push(r));
@@ -131,12 +138,14 @@ export function buildResult(cfg: ScenarioConfig, events: EventResult[], control:
     }
   }
   const max = maxOf(props);
+  /** Evidence numbers are integers: a run with no clean answer at all (nothing converged) has no percentile; it is recorded as -1 (NO_DATA) and the verdict is FAIL. */
+  const num = (n: number): number => (Number.isFinite(n) ? n : -1);
   const base = {
     schema: 'kiorly.revocation-evidence.v1' as const, runId: `sim-${cfg.name}`, commit: 'LOCAL', environment: 'SIMULATION' as const, labelCeiling: 'FIXTURE_TESTED' as const,
     cloud: 'NONE' as const, cdnMode, class: cfg.cls, condition: cfg.condition, scenario: cfg.name, samples: events.length,
     window: { start: isoNoMs(startMs), end: isoNoMs(endMs) }, clock: { source: 'FAKE_CLOCK' as const, maxOffsetMs: 0 as const, discarded: 0 as const },
     metrics: {
-      p50: percentile(props, 50), p95: percentile(props, 95), p99: percentile(props, 99), max, leakCount, leakBytes: leakCount * BODY_BYTES, maxExposureMs: maxExposure,
+      p50: num(percentile(props, 50)), p95: num(percentile(props, 95)), p99: num(percentile(props, 99)), max: num(max), leakCount, leakBytes: leakCount * BODY_BYTES, maxExposureMs: maxExposure,
       failClosedRatio: null, falseDenyCount: control.falseDenies, heartbeatViolations: hb, nonConverged,
     },
     targetMs, failures: failures.slice(0, 20), artifacts: [] as string[], signature: null,

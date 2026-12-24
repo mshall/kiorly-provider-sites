@@ -18,7 +18,7 @@ export interface WorldOptions {
   renderer?: Partial<RendererConfig>;
   /** Vendor purge: latency range, or `null` for a purge API that is down (finding F1: today only a no-op purger exists). */
   purgeLatencyMs?: [number, number] | null;
-  /** Design 2.4 treats unpublish as CONTENT (60 s). The contract treats `site.unpublished` as a revocation (10 s). This switch measures both readings. */
+  /** Finding H2 (decided): unpublish is a SECURITY-class 10 s revocation and MUST bump `siteEpoch`. Default true; `false` is a negative control. */
   unpublishBumpsEpoch?: boolean;
 }
 
@@ -58,7 +58,7 @@ export class World {
     for (let i = 0; i < (opts.renderers ?? 2); i++) this.renderers.push(new Renderer(`renderer-${i}`, this.clock, this.origin, this.source, keyring, rcfg));
     for (let i = 0; i < (opts.edges ?? 2); i++) this.edges.push(new Edge(`edge-${i}`, this.clock, this.renderers[i % this.renderers.length] as Renderer, opts.cdnMode ?? 'REVALIDATE_ALWAYS'));
     this.purgeLatencyMs = opts.purgeLatencyMs === undefined ? [500, 5000] : opts.purgeLatencyMs;
-    this.bumpOnUnpublish = opts.unpublishBumpsEpoch ?? false;
+    this.bumpOnUnpublish = opts.unpublishBumpsEpoch ?? true;
   }
 
   get nodes(): ServingNode[] { return [...this.edges, ...this.renderers]; }
@@ -93,7 +93,7 @@ export class World {
 
   /** Operator and owner actions. Each one is a single authoritative commit and returns its `t0`. */
   suspend(s: Site): Commit {
-    const t0 = this.source.commit((st) => { st.takedown[`site:${s.siteId}`] = { class: 'SITE', reason: 'POLICY' }; st.siteEpoch[s.siteId] = (st.siteEpoch[s.siteId] ?? 0) + 1; });
+    const t0 = this.source.commit((st) => { (st.suspension ??= {})[s.siteId] = { reason: 'POLICY' }; st.siteEpoch[s.siteId] = (st.siteEpoch[s.siteId] ?? 0) + 1; });
     this.purge(s.siteId);
     return { ...this.base('suspend', s, t0), event: this.event({ type: 'site.suspended', siteRef: s.siteId, reason: 'POLICY' }) };
   }
@@ -110,9 +110,16 @@ export class World {
   lapse(s: Site): Commit {
     const rec = this.origin.sites.get(s.siteId);
     if (rec) rec.entitled = false;
-    const t0 = this.source.commit((st) => { st.siteEpoch[s.siteId] = (st.siteEpoch[s.siteId] ?? 0) + 1; });
+    const t0 = this.source.commit((st) => { (st.entitlement ??= {})[s.siteId] = 'LAPSED'; st.siteEpoch[s.siteId] = (st.siteEpoch[s.siteId] ?? 0) + 1; });
     this.purge(s.siteId);
     return { ...this.base('lapse', s, t0), event: this.event({ type: 'entitlement.changed', siteRef: s.siteId, state: 'LAPSED' }) };
+  }
+  /** Entitlement back to ACTIVE: a grant, ordinary 60 s class (ENT). The state commit comes first; the origin is entitled in the same instant. */
+  restore(s: Site): Commit {
+    const rec = this.origin.sites.get(s.siteId);
+    const t0 = this.source.commit((st) => { if (st.entitlement) delete st.entitlement[s.siteId]; st.siteEpoch[s.siteId] = (st.siteEpoch[s.siteId] ?? 0) + 1; });
+    if (rec) rec.entitled = true;
+    return { ...this.base('restore', s, t0), event: this.event({ type: 'entitlement.changed', siteRef: s.siteId, state: 'ACTIVE' }) };
   }
   unpublish(s: Site): Commit {
     const rec = this.origin.sites.get(s.siteId);

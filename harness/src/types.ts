@@ -16,4 +16,4 @@ export type Respond = (r: Resp) => void;
 export interface ServingNode { id: string; kind: 'edge' | 'renderer'; handle(req: Req, cb: Respond): void }
 
 export type EventClass = 'SEC' | 'ENT' | 'CONTENT';
-export type EventKind = 'suspend' | 'takedown' | 'consent' | 'reassign' | 'lapse' | 'unpublish' | 'edit';
+export type EventKind = 'suspend' | 'takedown' | 'consent' | 'reassign' | 'lapse' | 'unpublish' | 'edit' | 'restore';
