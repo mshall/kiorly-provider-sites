@@ -1,5 +1,5 @@
 import { SiteApiError } from './errors.js';
-import type { DomainBinding, MySite, Overview, SiteDomains } from './types.js';
+import type { AccessView, DomainBinding, History, HistoryEvent, MySite, Overview, RevisionSummary, SiteDomains } from './types.js';
 
 export type FetchLike = (url: string, init: { method: string; headers: Record<string, string>; body?: string; signal?: AbortSignal }) => Promise<{ ok: boolean; status: number; text(): Promise<string> }>;
 
@@ -18,6 +18,15 @@ export interface SiteClientOptions {
 const enc = encodeURIComponent;
 const parse = (text: string): unknown => { try { return text ? JSON.parse(text) : null; } catch { return null; } };
 /** Error code from the Provider Services error body, or a status-derived fallback. Free text of the body is never kept. */
+const str = (v: unknown): string | null => (typeof v === 'string' ? v : null);
+const rec = (v: unknown): Record<string, unknown> => (v !== null && typeof v === 'object' ? (v as Record<string, unknown>) : {});
+const arr = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+/** Keeps only the fields the console shows (no author, publisher, reviewer or note), so nothing else reaches a screen or a log. */
+const revision = (v: unknown): RevisionSummary | null => {
+  const r = rec(v);
+  if (typeof r.revisionId !== 'string' || typeof r.number !== 'number') return null;
+  return { revisionId: r.revisionId, number: r.number, state: r.state as RevisionSummary['state'], kind: r.kind === 'ROLLBACK' ? 'ROLLBACK' : 'EDIT', rollbackOfNumber: typeof r.rollbackOfNumber === 'number' ? r.rollbackOfNumber : null, publishedAt: str(r.publishedAt), createdAt: str(r.createdAt) ?? '' };
+};
 const codeOf = (body: unknown, status: number): string => {
   const o = body as { code?: unknown; error?: { code?: unknown } } | null;
   const c = typeof o?.code === 'string' ? o.code : typeof o?.error?.code === 'string' ? o.error.code : '';
@@ -59,6 +68,27 @@ export function createSiteClient(o: SiteClientOptions) {
     unpublish: (siteId: string) => call<Record<string, unknown>>('POST', `/provider/my-website/sites/${enc(siteId)}/unpublish`, {}),
     /** Domain and publication status of the sites of one organisation (read only here; connecting and checking domains is the next slice). */
     domains: (organizationId: string) => call<{ sites: SiteDomains[] }>('GET', `/provider/website/sites?organizationId=${enc(organizationId)}`),
+    /** Release history (newest first) and the audit events of one site. The response is reduced to the fields the console shows. */
+    async history(siteId: string): Promise<History> {
+      const raw = rec(await call<unknown>('GET', `/provider/my-website/sites/${enc(siteId)}/history`));
+      const live = rec(raw.live);
+      const events: HistoryEvent[] = arr(raw.events).map(rec).filter((e) => typeof e.event === 'string').map((e) => ({ event: e.event as string, createdAt: str(e.createdAt) }));
+      return {
+        live: typeof live.revisionId === 'string' && typeof live.revisionNumber === 'number' ? { revisionId: live.revisionId, revisionNumber: live.revisionNumber, publishedAt: str(live.publishedAt) ?? '' } : null,
+        revisions: arr(raw.revisions).map(revision).filter((r): r is RevisionSummary => r !== null),
+        events,
+      };
+    },
+    /** Restore the presentation of a previously published revision (a new revision is published; the server re-checks entitlements and consents). The key makes a retry roll back once. */
+    rollback: (siteId: string, toNumber: number, publishKey: string = newKey()) => call<Record<string, unknown>>('POST', `/provider/my-website/sites/${enc(siteId)}/rollback`, { toNumber, publishKey }),
+    /** Who may do what on the site. Read only: granting and revoking roles stay in the Business app until the contract request in docs/CONSOLE.md is answered. */
+    async access(siteId: string): Promise<AccessView> {
+      const raw = rec(await call<unknown>('GET', `/provider/my-website/sites/${enc(siteId)}/access`));
+      return {
+        grants: arr(raw.grants).map(rec).filter((g) => typeof g.sub === 'string').map((g) => ({ sub: g.sub as string, roles: arr(g.roles).filter((x): x is AccessView['grants'][number]['roles'][number] => typeof x === 'string'), branchIds: arr(g.branchIds).filter((x): x is string => typeof x === 'string') })),
+        policy: { separationOfDuties: rec(raw.policy).separationOfDuties === true },
+      };
+    },
   };
 }
 export type SiteClient = ReturnType<typeof createSiteClient>;

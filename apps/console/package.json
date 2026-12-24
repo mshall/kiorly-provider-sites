@@ -10,9 +10,14 @@
   },
   "dependencies": {
     "@kiorly/provider-sites-editor-sdk": "0.0.0",
-    "@kiorly/provider-sites-renderer": "0.0.0"
+    "@kiorly/provider-sites-renderer": "0.0.0",
+    "@kiorly/ui-components": "file:../../vendor/kiorly-ui-components-0.5.1.tgz",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   },
   "devDependencies": {
-    "esbuild": "^0.28.2"
+    "esbuild": "^0.28.2",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0"
   }
 }

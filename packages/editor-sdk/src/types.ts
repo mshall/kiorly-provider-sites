@@ -20,3 +20,14 @@ export interface DomainBinding {
   tls: { state: 'NONE' | 'PENDING' | 'ISSUED' | 'FAILED'; notAfter: string | null; lastProbeOk: boolean | null };
 }
 export interface SiteDomains { site: { siteId: string; slug: string; publication: string }; bindings: DomainBinding[] }
+
+export type RevisionState = 'DRAFT' | 'IN_REVIEW' | 'APPROVED' | 'SCHEDULED' | 'PUBLISHED' | 'SUPERSEDED' | 'WITHDRAWN' | 'REJECTED' | 'DISCARDED';
+/** One entry of the release history (the revision body is never sent to the history list). Author and publisher identities are ignored on purpose. */
+export interface RevisionSummary {
+  revisionId: string; number: number; state: RevisionState; kind: 'EDIT' | 'ROLLBACK'; rollbackOfNumber: number | null; publishedAt: string | null; createdAt: string;
+}
+export interface HistoryEvent { event: string; createdAt: string | null }
+export interface History { live: { revisionId: string; revisionNumber: number; publishedAt: string } | null; revisions: RevisionSummary[]; events: HistoryEvent[] }
+/** Role grants and the review policy of one site. Only owners receive `grants`. Members are opaque ids: the API sends no display names (see docs/CONSOLE.md, contract requests). */
+export interface AccessGrant { sub: string; roles: SiteRole[]; branchIds: string[] }
+export interface AccessView { grants: AccessGrant[]; policy: { separationOfDuties: boolean } }

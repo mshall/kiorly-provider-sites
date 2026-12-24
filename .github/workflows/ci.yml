@@ -47,6 +47,8 @@ jobs:
       - run: npm run lint
       # Build once first: workspaces consume each other's dist (types and runtime), so typecheck and tests run on the built output.
       - run: npm run build
+      # Shared-components rule: the pinned @kiorly/ui-components must not be copied into this repo (hash check against the published list of known copies).
+      - run: node node_modules/@kiorly/ui-components/scripts/consumer-check.mjs
       - run: npm run typecheck
       - run: npm test
 
