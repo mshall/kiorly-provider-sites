@@ -1,0 +1,96 @@
+# kx-test (AWS TEST only): build the snapshot data-plane image, prove it end to end, and only when asked push it as <sha8>-sites and release it.
+# MANUAL ONLY (workflow_dispatch). Nothing runs on push. A TEST window for a release is granted by the coordinator; the default run (no inputs) touches no AWS resource and needs no secret.
+#   default            build the image from this commit, run scripts/e2e-local.mjs against THAT image (private loopback port, synthetic data), delete it. No AWS.
+#   push=true          also push the same image to the existing kx-test ECR repository (kx-test/platform) as <sha8>-sites. Same registry and OIDC role as the sibling products; no new AWS resource.
+#   release=true       (needs push=true) also release it through the shared kx-test release workflow as the compose service `platform-sites`. The service sits behind the compose
+#                      profile `sites`, the Caddy route stays off (KX_SITES_ROUTE=off) and PROVIDER_SITES_ENABLED stays off, so a release serves nobody: DNS, TLS, CORS and the flag are founder gates.
+# The release job needs the workspace change that adds `platform-sites` to deploy.sh and the compose file (workspace PR "sites route"); until it is on workspace main the release fails closed (unknown product).
+# The launch guard runs first (G19): guard bundle pinned to a Clinic main SHA, no copy in this repository.
+name: Deploy to kx-test
+
+on:
+  workflow_dispatch:
+    inputs:
+      push:
+        description: "Also push the image to the existing kx-test ECR repository as <sha8>-sites (default: build and prove locally, no AWS access)"
+        required: false
+        type: boolean
+        default: false
+      release:
+        description: "Also release the pushed image to the kx-test host through the shared release workflow (needs push; route and flag stay off). TEST window from the coordinator required."
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  id-token: write
+  contents: read
+
+# one deploy at a time across products (same group name as the sibling workflows); never cancel a running one
+concurrency:
+  group: deploy-kx-test-platform
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: eu-central-1
+  KX_ECR_REGISTRY: 990597228737.dkr.ecr.eu-central-1.amazonaws.com/kx-test
+  CI_LIB_SHA: 188aee2a10a7c64911640b0588e8249472aed59a
+
+jobs:
+  build:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v7
+        with: { persist-credentials: false }
+      - id: meta
+        run: echo "tag=$(git rev-parse --short=8 HEAD)-sites" >> "$GITHUB_OUTPUT"
+      - name: Release needs the push (fail early, before any build)
+        if: inputs.release && !inputs.push
+        run: echo "::error::release=true needs push=true"; exit 1
+      - name: Launch block (fail closed, V20 G19/G20; guard bundle pinned to a Clinic main SHA, no copy in this repository)
+        env:
+          LAUNCH_BLOCK_PIN: b5ff30225ecfac8bf0c4329ce2c11f1f3032bdec
+          GUARD_RESOURCES: ${{ env.KX_ECR_REGISTRY }}
+        run: |
+          set -euo pipefail
+          d="$RUNNER_TEMP/launch-block"; rm -rf "$d"; mkdir -p "$d"
+          git -C "$d" init -q
+          git -C "$d" fetch -q --depth 1 https://github.com/mshall/kiorly-clinic.git "$LAUNCH_BLOCK_PIN"
+          git -C "$d" checkout -q FETCH_HEAD -- launch-gates/launch-guard.mjs launch-gates/launch-eval.mjs launch-gates/launch-manifest.schema.json launch-gates/guard-policy.json
+          node "$d/launch-gates/launch-guard.mjs" --target kx-test:provider-sites --repo kiorly-provider-sites --sha "$(git rev-parse HEAD 2>/dev/null || echo unknown)" --resources "$GUARD_RESOURCES"
+      - uses: mshall/kiorly-workspace/.github/actions/setup-node-cached@188aee2a10a7c64911640b0588e8249472aed59a
+        with:
+          node-version-file: .nvmrc
+      - run: npm run build
+      - name: Build the image (the Dockerfile runs the app tests inside the build stage)
+        run: docker build -f apps/snapshot-server/Dockerfile -t kiorly-provider-sites-snapshot-server:${{ steps.meta.outputs.tag }} .
+      - name: End to end against this exact image (publish, render, theme, structured data, revocation; synthetic data, private port)
+        run: node scripts/e2e-local.mjs --image kiorly-provider-sites-snapshot-server:${{ steps.meta.outputs.tag }}
+      - uses: aws-actions/configure-aws-credentials@v6
+        if: inputs.push
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+      - uses: aws-actions/amazon-ecr-login@v2
+        if: inputs.push
+      - name: Push the proven image (same bytes that passed the end to end)
+        if: inputs.push
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          set -euo pipefail
+          docker tag "kiorly-provider-sites-snapshot-server:$TAG" "$KX_ECR_REGISTRY/platform:$TAG"
+          docker push "$KX_ECR_REGISTRY/platform:$TAG"
+
+  release:
+    needs: build
+    if: inputs.release && inputs.push
+    uses: mshall/kiorly-workspace/.github/workflows/kx-test-release.yml@9ecb475350001bd7ea97e1eee60c5d5cb6b6e4be
+    with:
+      tags: platform-sites=${{ needs.build.outputs.tag }}
+    secrets:
+      AWS_DEPLOY_ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
