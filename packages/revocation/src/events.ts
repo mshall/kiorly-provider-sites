@@ -29,8 +29,13 @@ interface Base<T extends RevocationType> {
   siteRef: string;
   occurredAt: string;
 }
-export type SiteSuspended = Base<'site.suspended'> & { reason: ReasonCode };
-export type SiteUnpublished = Base<'site.unpublished'>;
+/**
+ * `upToVersion` (optional, additive within event schema 1): the revocation covers publication versions 1..upToVersion only, so a deliberate later publication
+ * (a resumed or republished site) serves again. Absent means ALL versions, forever (the original meaning; every event filed before this field existed).
+ * Only the two reversible site-level events carry it; deletion, emergency takedown and every other type are never scoped.
+ */
+export type SiteSuspended = Base<'site.suspended'> & { reason: ReasonCode; upToVersion?: number };
+export type SiteUnpublished = Base<'site.unpublished'> & { upToVersion?: number };
 export type SiteDeleted = Base<'site.deleted'>;
 export type MediaConsentWithdrawn = Base<'media.consent.withdrawn'> & { mediaHandle: string };
 /** The host now belongs to another site (or to nobody). `siteRef` is the PREVIOUS owner; content of the previous owner must stop at once. */
@@ -56,8 +61,8 @@ const HOST = /^(?=.{1,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/
 const ISO = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,3})?Z$/;
 const COMMON = ['schemaVersion', 'eventRef', 'type', 'siteRef', 'occurredAt'];
 const EXTRA: Record<RevocationType, string[]> = {
-  'site.suspended': ['reason'],
-  'site.unpublished': [],
+  'site.suspended': ['reason', 'upToVersion'],
+  'site.unpublished': ['upToVersion'],
   'site.deleted': [],
   'media.consent.withdrawn': ['mediaHandle'],
   'domain.reassigned': ['host', 'bindingEpoch'],
@@ -78,6 +83,7 @@ export function validateRevocationEvent(input: unknown): { ok: true; value: Revo
   if (typeof o['siteRef'] !== 'string' || !REF.test(o['siteRef'])) errors.push('$.siteRef: pub_ handle required');
   if (typeof o['occurredAt'] !== 'string' || !ISO.test(o['occurredAt'])) errors.push('$.occurredAt: UTC ISO timestamp required');
   if (EXTRA[type as RevocationType].includes('reason') && !(typeof o['reason'] === 'string' && REASONS.includes(o['reason']))) errors.push('$.reason: known reason code required');
+  if (Object.hasOwn(o, 'upToVersion') && !(typeof o['upToVersion'] === 'number' && Number.isSafeInteger(o['upToVersion']) && o['upToVersion'] >= 1)) errors.push('$.upToVersion: integer >= 1');
   if (type === 'media.consent.withdrawn' && !(typeof o['mediaHandle'] === 'string' && MEDIA.test(o['mediaHandle']))) errors.push('$.mediaHandle: med_ handle required');
   if (type === 'domain.reassigned') {
     if (!(typeof o['host'] === 'string' && HOST.test(o['host']))) errors.push('$.host: lowercase host required');
@@ -93,4 +99,17 @@ export function propagationCompliant(e: RevocationEvent, appliedAtMs: number): b
   if (!Number.isFinite(occurred) || !Number.isFinite(appliedAtMs)) return false;
   const elapsed = appliedAtMs - occurred;
   return elapsed >= 0 && elapsed <= propagationDeadlineMs(e);
+}
+
+/**
+ * Does a site-level event cover this publication version? Fail closed: no `upToVersion`, a malformed one, or a version that is not a positive integer all mean "covered".
+ * Only `site.suspended` and `site.unpublished` can be scoped; every other site-level type covers every version.
+ */
+export function revocationCoversVersion(e: RevocationEvent, publicationVersion: number): boolean {
+  if (e.type !== 'site.suspended' && e.type !== 'site.unpublished') return true;
+  const u: unknown = e.upToVersion;
+  if (u === undefined) return true;
+  if (typeof u !== 'number' || !Number.isSafeInteger(u) || u < 1) return true;
+  if (!Number.isSafeInteger(publicationVersion) || publicationVersion < 1) return true;
+  return publicationVersion <= u;
 }

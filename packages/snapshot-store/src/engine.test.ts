@@ -168,6 +168,18 @@ describe('last-known-good recovery never restores revoked content', () => {
     await publishAndActivate(1); await publishAndActivate(2);
     expect(await engine.recoverLastKnownGood(T_HOST_A, { activeFor: async () => [ev(e)] })).toEqual({ restored: false, refused: 'SITE_REVOKED' });
   });
+  it('scoped suspension: refuses when the current version is covered; when it is newer the older covered versions are never restored', async () => {
+    const { engine, publishAndActivate, store } = await setup();
+    await publishAndActivate(1); await publishAndActivate(2); await publishAndActivate(3);
+    const covered = { activeFor: async () => [ev({ type: 'site.suspended', reason: 'POLICY', upToVersion: 3 })] };
+    expect(await engine.recoverLastKnownGood(T_HOST_A, covered)).toEqual({ restored: false, refused: 'SITE_REVOKED' });
+    await publishAndActivate(4);
+    const r = await engine.recoverLastKnownGood(T_HOST_A, covered);
+    expect(r).toMatchObject({ restored: false }); // 1..3 are all covered: nothing safe to restore
+    expect(await store.getHostEntry(T_HOST_A)).toMatchObject({ publicationVersion: 4 });
+    const partial = await engine.recoverLastKnownGood(T_HOST_A, { activeFor: async () => [ev({ type: 'site.suspended', reason: 'POLICY', upToVersion: 2 })] });
+    expect(partial).toMatchObject({ restored: true, fromVersion: 3 });
+  });
   it('refuses when revocation state cannot be read (fail closed)', async () => {
     const { engine, publishAndActivate } = await setup();
     await publishAndActivate(1); await publishAndActivate(2);

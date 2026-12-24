@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { generateSigningKey, Keyring, MetricsRegistry, signEnvelope, type SigningKey } from '@kiorly/provider-sites-signing';
 import { MemoryAdapter } from '@kiorly/provider-sites-snapshot-store';
 import type { RevocationEvent } from '@kiorly/provider-sites-revocation';
-import { FeedSigner, RevocationFeedClient, storeFeedSource, docKey, stateKey, shardOf, FEED_DOC_PREFIX, type FeedClientConfig, type FeedDoc } from './index.js';
+import { FeedSigner, RevocationFeedClient, storeFeedSource, docKey, stateKey, shardOf, FEED_DOC_PREFIX, docHashOf, stateRootOf, type FeedClientConfig, type FeedDoc } from './index.js';
 
 const T0 = Date.parse('2026-12-24T12:00:00Z');
 const REF = 'pub_aaaaaaaa01';
@@ -259,5 +259,67 @@ describe('shards', () => {
     const wrong = new RevocationFeedClient({ source: storeFeedSource(r.adapter), ring: r.ring, shardCount: 2, now: () => r.clock.v, metrics: r.metrics });
     await wrong.pollOnce();
     expect(wrong.isAuthoritative()).toBe(false);
+  });
+});
+
+describe('scoped suspension (upToVersion) travels in the signed state', () => {
+  it('the node receives the scope exactly as signed; an unscoped legacy event still arrives unscoped', async () => {
+    const r = await rig();
+    await r.beat(); await r.client.pollOnce();
+    r.clock.v += 1_000;
+    r.signers[0]!.add(ev({ type: 'site.suspended', reason: 'POLICY', upToVersion: 4 }, r.clock.v));
+    r.signers[0]!.add(ev({ type: 'site.unpublished' }, r.clock.v, REF));
+    await r.beat(); await r.client.pollOnce();
+    const out = await r.client.activeFor(REF);
+    expect(out).toEqual(expect.arrayContaining([expect.objectContaining({ type: 'site.suspended', upToVersion: 4 }), expect.not.objectContaining({ upToVersion: expect.anything() })]));
+  });
+  it('the signer refuses a malformed or misplaced scope (it never signs one)', async () => {
+    const r = await rig();
+    for (const bad of [{ type: 'site.suspended', reason: 'POLICY', upToVersion: 0 }, { type: 'site.suspended', reason: 'POLICY', upToVersion: '2' }, { type: 'site.deleted', upToVersion: 2 }]) {
+      expect(() => r.signers[0]!.add(ev(bad))).toThrow(/invalid revocation event/);
+    }
+  });
+  it('widening or narrowing the scope in the stored state breaks the state root: the node denies after the grace, never serves on an altered scope', async () => {
+    const r = await rig();
+    await r.beat(); await r.client.pollOnce();
+    r.clock.v += 1_000;
+    const e = ev({ type: 'site.suspended', reason: 'POLICY', upToVersion: 2 }, r.clock.v);
+    r.signers[0]!.add(e);
+    const { stateRoot } = await r.signers[0]!.publish();
+    await r.adapter.put(stateKey(0, stateRoot), new TextEncoder().encode(JSON.stringify({ v: 1, shard: 0, shardCount: 1, events: [{ ...e, upToVersion: 1 }] })));
+    await r.client.pollOnce();
+    expect(r.metrics.value('revocation_feed_rejected_total', { reason: 'STATE_ROOT_MISMATCH' })).toBe(1);
+    r.clock.v += 2_100;
+    expect(await r.client.activeFor(REF)).toBe('UNAVAILABLE');
+  });
+  it('a correctly signed state that carries a malformed scope is refused as an invalid event (fail closed)', async () => {
+    const r = await rig();
+    await r.beat(); await r.client.pollOnce();
+    r.clock.v += 1_000;
+    const bad = { v: 1, shard: 0, shardCount: 1, events: [ev({ type: 'site.suspended', reason: 'POLICY', upToVersion: 0 }, r.clock.v)] };
+    const root = stateRootOf(bad as never);
+    await r.adapter.put(stateKey(0, root), new TextEncoder().encode(JSON.stringify(bad)));
+    const prev = JSON.parse(new TextDecoder().decode((await r.adapter.get(docKey(0)))!.bytes)) as { doc: FeedDoc };
+    const doc: FeedDoc = { v: 1, seq: prev.doc.seq + 1, prevHash: docHashOf(prev.doc), issuedAt: r.clock.v, validUntil: r.clock.v + 8_000, stateRoot: root, shard: 0, keyId: r.key.keyId };
+    await r.adapter.put(docKey(0), new TextEncoder().encode(JSON.stringify(signEnvelope(FEED_DOC_PREFIX, doc, r.key.privateKey))));
+    await r.client.pollOnce();
+    expect(r.metrics.value('revocation_feed_rejected_total', { reason: 'STATE_EVENT_INVALID' })).toBe(1);
+    r.clock.v += 2_100;
+    expect(await r.client.activeFor(REF)).toBe('UNAVAILABLE');
+  });
+  it('key rotation does not change what a scoped event means: the chain continues and the scope is intact', async () => {
+    const adapter = new MemoryAdapter();
+    const clock = { v: T0 };
+    const a = generateSigningKey('key_revaaa', 'revocation'), b = generateSigningKey('key_revbbb', 'revocation');
+    const ring = new Keyring([{ ...a.entry, status: 'retiring' }, b.entry]);
+    const sA = FeedSigner.fresh(adapter, { shard: 0, shardCount: 1, keyId: a.keyId, privateKey: a.privateKey, now: () => clock.v });
+    const client = new RevocationFeedClient({ source: storeFeedSource(adapter), ring, now: () => clock.v, metrics: new MetricsRegistry() });
+    sA.add(ev({ type: 'site.suspended', reason: 'POLICY', upToVersion: 3 }, clock.v));
+    await sA.publish(); await client.pollOnce();
+    clock.v += 2_000;
+    const sB = await FeedSigner.resume(adapter, { shard: 0, shardCount: 1, keyId: b.keyId, privateKey: b.privateKey, now: () => clock.v }, ring);
+    await sB.publish(); await client.pollOnce();
+    expect(client.shardHealth(0)).toMatchObject({ authoritative: true, seq: 2, events: 1 });
+    expect(await client.activeFor(REF)).toEqual([expect.objectContaining({ type: 'site.suspended', upToVersion: 3 })]);
   });
 });

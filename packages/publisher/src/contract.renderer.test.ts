@@ -112,13 +112,10 @@ function dataPlane(w: World): Deps {
       return o && m ? { object: o.snapshot, bindingEpoch: m.bindingEpoch } : null;
     },
   };
-  /** Contract for the feed adapter: a revocation applies to versions up to `upToVersion`; a deliberate later publication is not covered. */
+  /** Contract for the feed adapter: the events carry `upToVersion`; the REAL `decideServe` scopes them (a deliberate later publication is not covered). */
   const revocations: RevocationSource = {
-    activeFor: async (siteRef) => {
-      const entry = [...w.writer.hostEntries.values()].find((e) => e.siteRef === siteRef);
-      return w.revocations.events.filter((e) => e.siteRef === siteRef && (entry?.publicationVersion ?? 0) <= e.upToVersion)
-        .map((e, i): RevocationEvent => ({ schemaVersion: 1, eventRef: `evt_test${i}aaaaaa`, type: e.reason === 'UNPUBLISHED' ? 'site.unpublished' : 'site.suspended', siteRef, occurredAt: '2026-12-26T09:00:00Z', ...(e.reason === 'UNPUBLISHED' ? {} : { reason: 'POLICY' as const }) }) as RevocationEvent);
-    },
+    activeFor: async (siteRef) => w.revocations.events.filter((e) => e.siteRef === siteRef)
+      .map((e, i): RevocationEvent => ({ schemaVersion: 1, eventRef: `evt_test${i}aaaaaa`, type: e.reason === 'UNPUBLISHED' ? 'site.unpublished' : 'site.suspended', siteRef, occurredAt: '2026-12-26T09:00:00Z', upToVersion: e.upToVersion, ...(e.reason === 'UNPUBLISHED' ? {} : { reason: 'POLICY' as const }) }) as RevocationEvent),
   };
   return { store, revocations, verifyHost: () => HOST, now: () => w.clock.now() };
 }

@@ -110,6 +110,39 @@ describe('serving and revocation end to end', () => {
     expect(denied.status).toBe(404); // not 304: a held validator never beats a revocation
     expect(denied).toMatchObject({ body: '', headers: expect.objectContaining({ 'cache-control': 'no-store' }) });
   });
+  it('scoped suspension: suspended, resumed and republished serves again; the revoked version never serves, even if the pointer goes back to it', async () => {
+    const w = await world();
+    const v1 = await w.publish(T_REF_A, T_HOST_A, 1); await w.beat();
+    expect((await w.get(T_HOST_A)).status).toBe(200);
+    w.clock.v += 1_000;
+    w.signer.add(ev({ type: 'site.suspended', reason: 'POLICY', upToVersion: 1 }, w.clock.v)); await w.beat();
+    expect((await w.get(T_HOST_A)).status).toBe(404);
+    // the operator resumes and the provider deliberately publishes version 2: it serves, with no feed change and no manual lift
+    await w.publish(T_REF_A, T_HOST_A, 2); await w.beat();
+    const again = await w.get(T_HOST_A);
+    expect(again.status).toBe(200);
+    // the old revoked version stays dead if the pointer is ever moved back to it
+    await w.engine.activate({ host: T_HOST_A, siteRef: T_REF_A, publicationVersion: 1, locale: 'en', bindingEpoch: 1, snapshotHash: v1.hash }); await w.beat();
+    expect((await w.get(T_HOST_A)).status).toBe(404);
+    // a second suspension covers version 2 and 3 is the next deliberate publish
+    await w.publish(T_REF_A, T_HOST_A, 2); await w.beat();
+    w.clock.v += 1_000;
+    w.signer.add(ev({ type: 'site.suspended', reason: 'ABUSE', upToVersion: 2 }, w.clock.v)); await w.beat();
+    expect((await w.get(T_HOST_A)).status).toBe(404);
+    await w.publish(T_REF_A, T_HOST_A, 3); await w.beat();
+    expect((await w.get(T_HOST_A)).status).toBe(200);
+    // another tenant is never affected by the scope
+    await w.publish(T_REF_B, T_HOST_B, 1); await w.beat();
+    expect((await w.get(T_HOST_B)).status).toBe(200);
+  });
+  it('an unscoped suspension (filed before the field existed) still denies every version, including a newer one', async () => {
+    const w = await world();
+    await w.publish(T_REF_A, T_HOST_A, 1); await w.beat();
+    w.clock.v += 1_000;
+    w.signer.add(ev({ type: 'site.suspended', reason: 'POLICY' }, w.clock.v)); await w.beat();
+    await w.publish(T_REF_A, T_HOST_A, 2); await w.beat();
+    expect((await w.get(T_HOST_A)).status).toBe(404);
+  });
   it('withdrawn consent drops the image on the next request and the page is a new representation, never a 304 of the old one', async () => {
     const w = await world();
     await w.publish(T_REF_A, T_HOST_A, 1, 1, { media: ['med_withdraw01'] }); await w.beat();
