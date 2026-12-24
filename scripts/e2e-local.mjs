@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /* global console, process, fetch, setTimeout */
 // Local end-to-end for the snapshot data plane: publish (real sealSnapshot) -> store -> signed request -> render -> theme -> structured-data parity,
-// against the REAL container image on a private loopback port. Synthetic data only; nothing leaves this machine; the container and the temp store are deleted afterwards.
+// against the REAL container image (run read-only, no capabilities, like the compose service) on a private loopback port. Synthetic data only; nothing leaves this machine; the container and the temp store are deleted afterwards.
 //   npm run build && node scripts/e2e-local.mjs [--image <name:tag>]        (builds the image from this checkout when --image is not given)
 // Needs: docker, Node 24, the workspace built (`npm run build`).
 import { execFileSync } from 'node:child_process';
@@ -63,7 +63,7 @@ const ldOf = (html) => JSON.parse(/<script type="application\/ld\+json">([\s\S]*
 
 try {
   if (!arg('--image')) docker('build', '-q', '-f', 'apps/snapshot-server/Dockerfile', '-t', image, root);
-  docker('run', '-d', '--rm', '--name', NAME, '-p', `127.0.0.1:${PORT}:4320`, '-v', `${store}:/data:ro`, '-e', 'SNAPSHOT_FIXTURE_DIR=/data', '-e', 'KX_ENV=test', '-e', `PROVIDER_SITE_INGRESS_SECRETS=${SECRET}`, image);
+  docker('run', '-d', '--rm', '--name', NAME, '--read-only', '--cap-drop', 'ALL', '--security-opt', 'no-new-privileges:true', '-p', `127.0.0.1:${PORT}:4320`, '-v', `${store}:/data:ro`, '-e', 'SNAPSHOT_FIXTURE_DIR=/data', '-e', 'KX_ENV=test', '-e', `PROVIDER_SITE_INGRESS_SECRETS=${SECRET}`, image);
   for (let i = 0; i < 40; i++) { try { if ((await fetch(`http://127.0.0.1:${PORT}/healthz`)).ok) break; } catch { /* starting */ } await new Promise((r) => setTimeout(r, 250)); }
 
   await check('health and readiness (fixture store configured)', async () => {
