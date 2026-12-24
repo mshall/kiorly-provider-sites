@@ -9,6 +9,7 @@
   },
   "workspaces": [
     "packages/site-model",
+    "packages/edge-signer",
     "packages/revocation",
     "packages/renderer",
     "apps/*"

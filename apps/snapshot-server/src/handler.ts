@@ -14,7 +14,7 @@ export interface Res { status: number; headers: Record<string, string>; body: st
 
 const SEC = { 'x-content-type-options': 'nosniff', 'referrer-policy': 'strict-origin-when-cross-origin', 'content-security-policy': "default-src 'none'; img-src https:; base-uri 'none'; form-action 'none'; frame-ancestors 'none'" };
 /** No body, no detail: a denial never says why (no tenant or state leaks). Never cached. */
-const deny = (status: 404 | 503 = 404): Res => ({ status, headers: { 'cache-control': 'no-store', ...SEC }, body: '' });
+const deny = (status: 404 | 421 | 503 = 404): Res => ({ status, headers: { 'cache-control': 'no-store', ...SEC }, body: '' });
 /** Short shared-cache life so a CDN cannot hold content longer than the 10 s revocation target; purge by tag does the rest. */
 export const SERVE_MAX_AGE_S = 10;
 
@@ -27,12 +27,13 @@ function normalizePath(url: string): string | null {
 /**
  * One request. Order matters and every unknown fails closed:
  * verified host -> host entry (tombstone) -> snapshot (validated, hash-checked) -> revocations -> decideServe -> render.
- * Infrastructure that cannot be read answers 503 (never cached), everything else that is not allowed answers an empty 404.
+ * Infrastructure that cannot be read answers 503 (never cached). A request that is not from a trusted edge (missing, duplicated, stale or badly signed
+ * ingress headers) answers an empty 421 (registry contract section 4: `NOT_SERVED / UNTRUSTED_INGRESS`); everything else that is not allowed answers an empty 404.
  */
 export async function handle(req: Req, d: Deps): Promise<Res> {
   if (req.method !== 'GET' && req.method !== 'HEAD') return { status: 405, headers: { allow: 'GET, HEAD', 'cache-control': 'no-store', ...SEC }, body: '' };
   const host = d.verifyHost(req.headers);
-  if (!host) return deny();
+  if (!host) return deny(421);
   const path = normalizePath(req.url);
   if (path === null) return deny();
 
