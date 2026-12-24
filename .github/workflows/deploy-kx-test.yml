@@ -53,7 +53,7 @@ jobs:
         run: echo "::error::release=true needs push=true"; exit 1
       - name: Launch block (fail closed, V20 G19/G20; guard bundle pinned to a Clinic main SHA, no copy in this repository)
         env:
-          LAUNCH_BLOCK_PIN: b5ff30225ecfac8bf0c4329ce2c11f1f3032bdec
+          LAUNCH_BLOCK_PIN: c40758acbba876097f00aef6136803206416dc23
           GUARD_RESOURCES: ${{ env.KX_ECR_REGISTRY }}
         run: |
           set -euo pipefail
