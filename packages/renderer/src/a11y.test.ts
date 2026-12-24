@@ -86,8 +86,10 @@ describe.each(['en', 'ar'])('structure of a rendered %s page', (locale) => {
     for (const img of h.match(/<img[^>]*>/g) ?? []) expect(img).toMatch(/ alt="[^"]*"/);
     for (const a of h.match(/<a [^>]*>[^<]*<\/a>/g) ?? []) { expect(a).toMatch(/ href="/); expect(a.replace(/<[^>]*>/g, '').trim().length).toBeGreaterThan(0); }
   });
-  it('is CSP-safe: no script, no inline style, no event handler, one external stylesheet', () => {
-    expect(h).not.toMatch(/<script|<style| style=| on[a-z]+=|javascript:/i);
+  it('is CSP-safe: no executable script, no inline style, no event handler, one external stylesheet', () => {
+    // The one allowed script element is the non-executable JSON-LD data block (type application/ld+json): it needs no script-src.
+    const noData = h.replace(/<script type="application\/ld\+json">[^<]*<\/script>/g, '');
+    expect(noData).not.toMatch(/<script|<style| style=| on[a-z]+=|javascript:/i);
     expect(h.match(/<link rel="stylesheet" href="([^"]+)">/g)).toHaveLength(1);
     expect(h).toContain(`<link rel="stylesheet" href="${SITE_CSS_PATH}">`);
     expect(SITE_CSS_PATH).toMatch(/^\/_kx\/site\.[0-9a-f]{12}\.css$/);

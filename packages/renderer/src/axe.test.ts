@@ -3,6 +3,7 @@ import axe from 'axe-core';
 import { JSDOM } from 'jsdom';
 import type { PublishedSnapshot } from '@kiorly/provider-sites-site-model';
 import { renderPage } from './index.js';
+import { BUSINESS, THEME } from './fixtures.js';
 
 /**
  * axe-core on the rendered pages, in jsdom (static HTML, no browser, no runtime dependency: devDependencies only).
@@ -95,4 +96,17 @@ describe('axe coverage is honest', () => {
     expect(ids).toContain('image-alt');
     expect(ids).toContain('landmark-no-duplicate-main');
   });
+});
+
+describe.each([['en', 'ltr'], ['ar', 'rtl'], ['fr', 'ltr'], ['es', 'ltr']] as const)('axe on a themed page with contact details and JSON-LD, %s (%s)', (locale, dir) => {
+  for (const [name, extra] of [['theme + business', { theme: { ...THEME, fontPair: 'fp-system-v1' }, business: BUSINESS }], ['business only', { business: BUSINESS }], ['theme only', { theme: THEME }]] as const) {
+    it(`${name}: zero violations`, async () => {
+      const html = renderPage({ ...snapshot(locale), ...extra }, '/')!;
+      expect(html).toMatch(new RegExp(`<html lang="${locale}" dir="${dir}"`));
+      const r = await runAxe(html);
+      expect(r.violations.map((v) => `${v.id}: ${v.nodes.map((n) => n.html).join(' | ')}`)).toEqual([]);
+      expect(r.incomplete.map((v) => v.id).filter((id) => !JSDOM_INCOMPLETE.includes(id))).toEqual([]);
+      expect(r.dom).toEqual({ mains: 1, h1s: 1, firstFocusable: '#main', mainId: 'main' });
+    });
+  }
 });

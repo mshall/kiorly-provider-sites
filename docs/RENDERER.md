@@ -5,7 +5,7 @@ Owner: `packages/renderer` (HTML emitter) and `apps/snapshot-server` (serves it)
 ## What a rendered page guarantees
 - `<html lang="<snapshot.locale>" dir="rtl|ltr">`. The direction comes from the **snapshot locale**, never from the request. `directionOf(locale, overrides)` (`src/direction.ts`) asks the runtime's locale data first (`Intl.Locale#getTextInfo`), then the script subtag, then a small fallback set; unknown or malformed locales are `ltr`.
 - Landmarks: skip link (first focusable element, targets `#main`), `header` (site name as a paragraph, so the page's own `h1` stays the only `h1`), `nav` (labelled, only when the site has more than one page, `aria-current="page"`), `main#main[tabindex=-1]`, `footer`.
-- No script, no `<style>`, no `style=` attribute, no event handler. One external stylesheet link.
+- No executable script, no `<style>`, no `style=` attribute, no event handler. One external stylesheet link. The only `<script>` is the non-executable `application/ld+json` data block.
 
 ## Extension points (no fork needed)
 - New RTL language the runtime does not know: pass `RenderOptions.direction = { rtl: ['xx'] }` (or `ltr` to force). No code change otherwise.
@@ -30,6 +30,14 @@ Plan (follow `kiorly-ui-components` PR 9, `visual-update-baselines` workflow on 
 2. Add `@playwright/test` (exact pin) as a root devDependency; a `visual` job (cached browser, not in `ci-required` until two stable weeks) that writes `renderPage` output for 4 synthetic fixtures (ar rtl, en, fr, es ltr) plus `SITE_CSS` to a temp dir and screenshots each with `colorScheme` light and dark: 8 images (direction follows the locale, so LTR/RTL are not separate switches).
 3. A `workflow_dispatch` `visual-update-baselines` job generates PNGs on the same runner image and opens a PR with only `visual/baselines/*.png`; comparisons fail on a missing or changed image (`maxDiffPixels: 0` after fonts are fixed).
 4. Review the images in the PR, then merge; touching `.github/workflows/*` needs the workflow-scope push noted in the common rules.
+
+## Theme, contact section and SEO (W248, appearance catalogue v1)
+- `snapshot.theme` (optional) holds catalogue ids: `{ template, palette, fontPair, radius }` (`packages/site-model/src/appearance.ts`; key names avoid the `...Id` suffix because the snapshot forbids internal-id field names). Validation accepts only approved ids and refuses a font pair without Arabic on an `ar` site. Nothing from a snapshot is ever written into CSS: the page gets `data-kx-template|palette|font|radius` on `<html>` and the one shared, hashed sheet carries a rule block per catalogue entry (`src/theme-css.ts`). Same sheet bytes and URL for every site, so the immutable cache and `style-src 'self'` stay.
+- Palettes set the whole pair (`--kx-bg`, `--kx-text`, `--kx-primary`, hover, focus, on-primary) so the OS dark scheme cannot break a provider's colours; every palette is checked at 4.5:1 for text, links and button text, 3:1 for the accent rule, on the CSS actually emitted (`theme.test.ts`). Template layouts: `classic` (default), `calm` (narrow, centred header), `center` (wide, ruled nav). Fonts are local stacks only: no font file is loaded (follow-up F33), so a pair changes the face only where the visitor's system has it.
+- Custom (free-form) palettes are NOT supported in v1: they need a per-site stylesheet (open decision).
+- `snapshot.business` (optional): `vertical`, `telephone`, `address`, `openingHours` (days, `HH:MM`). The footer shows exactly these (address, phone link, hours with localised weekday names and country name via `Intl`) and the page's schema.org JSON-LD is derived ONLY from the same object (`structuredData`), plus the site name and the page's own url. No description, image, geo, price range or sameAs is emitted because none is shown. `details.test.ts` is the parity test: every JSON-LD leaf is visible, in en, ar, fr, es.
+- Head: `<title>`, description, `link rel=canonical` (`https://<canonicalHost><path>`), Open Graph (type, url, title, description, site name), one `application/ld+json` block (a data block: no script-src needed, serialised with `<`, `>`, `&` and line separators escaped). Not done: hreflang (one locale per snapshot), `og:image`, robots meta (the serve decision owns indexability), sitemap.
+- Rollout order for the additive fields: ship this renderer and `snapshot-server` BEFORE any publisher writes `theme` or `business` (the closed schema rejects unknown fields in older consumers).
 
 ## Not done (follow-ups)
 - Visual baselines (plan above); fr and es shell wording (needs qualified review; fixtures use the English fallback shell strings and pass axe); the console (F05) a11y; rendered target-size measurement.
