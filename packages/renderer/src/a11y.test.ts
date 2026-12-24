@@ -44,7 +44,7 @@ describe('document language and direction', () => {
   });
 });
 
-/** Structural accessibility rules (the subset of axe that a string-level check can prove). axe itself is a follow-up: the repo has no axe or DOM dependency. */
+/** Structural accessibility rules (the subset of axe that a string-level check can prove). axe itself runs in axe.test.ts and the contrast maths in contrast.test.ts. */
 describe.each(['en', 'ar'])('structure of a rendered %s page', (locale) => {
   const h = html(locale);
   const body = h.slice(h.indexOf('<body>'));
