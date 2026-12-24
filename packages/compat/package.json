@@ -1,0 +1,33 @@
+{
+  "name": "@kiorly/provider-sites-compat",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "main": "dist/index.js",
+  "types": "dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./compat.json": "./compat.json"
+  },
+  "files": [
+    "dist",
+    "compat.json"
+  ],
+  "scripts": {
+    "typecheck": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "build": "tsc -p tsconfig.build.json"
+  },
+  "devDependencies": {
+    "@kiorly/provider-sites-publisher": "0.0.0",
+    "@kiorly/provider-sites-renderer": "0.0.0",
+    "@kiorly/provider-sites-revocation": "0.0.0",
+    "@kiorly/provider-sites-revocation-feed": "0.0.0",
+    "@kiorly/provider-sites-signing": "0.0.0",
+    "@kiorly/provider-sites-site-model": "0.0.0",
+    "@kiorly/provider-sites-snapshot-store": "0.0.0"
+  }
+}

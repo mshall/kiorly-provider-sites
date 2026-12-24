@@ -20,6 +20,7 @@
     "packages/cloud-adapters",
     "packages/host-registry",
     "packages/publisher",
+    "packages/compat",
     "packages/editor-sdk",
     "apps/*"
   ],
