@@ -9,6 +9,7 @@
     "test": "vitest run"
   },
   "dependencies": {
-    "@kiorly/provider-sites-revocation": "0.0.0"
+    "@kiorly/provider-sites-revocation": "0.0.0",
+    "@kiorly/provider-sites-purge-order": "0.0.0"
   }
 }

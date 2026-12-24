@@ -4,6 +4,7 @@ import { BODY_BYTES, watch, type EventResult, type EventSpec } from './observer.
 import { maxOf, percentile } from './metrics.js';
 import { MIN_SAMPLES_PER_CELL, isoNoMs, withHash, type Evidence } from './evidence.js';
 import { World, type Commit, type Site, type WorldOptions } from './world.js';
+import { isStaleFor, pathsFor } from './stale.js';
 import type { EventClass, EventKind, Resp } from './types.js';
 
 export const CLASS_TARGET_MS: Record<EventClass, number> = { SEC: REVOCATION_PROPAGATION_MS, ENT: NORMAL_PROPAGATION_MS, CONTENT: NORMAL_PROPAGATION_MS };
@@ -39,20 +40,11 @@ export interface ScenarioResult {
   evidence: Evidence;
 }
 
-const isStaleFor = (kind: EventKind, c: Commit): ((r: Resp, path: string) => boolean) => {
-  switch (kind) {
-    case 'consent': return (r, path) => path !== '/' || (r.body?.media.includes(c.mediaRef) ?? false);
-    case 'reassign': return (r) => r.body?.tenantTag === c.tenantTag;
-    case 'edit': return (r) => (r.body?.version ?? 0) < (c.newVersion ?? 0);
-    default: return () => true; // any 200 after a suspend, takedown, lapse or unpublish is stale
-  }
-};
-
 export function specFor(id: string, cls: EventClass, c: Commit, targetOverride?: number): EventSpec {
   const content = cls === 'CONTENT';
   return {
     id, cls, commit: c, targetMs: targetOverride ?? CLASS_TARGET_MS[cls], contractMs: c.event ? propagationDeadlineMs(c.event) : null,
-    paths: c.kind === 'consent' ? ['/', `/media/${c.mediaRef}`] : ['/'],
+    paths: pathsFor(c),
     intervalMs: content ? 5_000 : 500, convergeN: content ? 5 : 20, isStale: isStaleFor(c.kind, c),
   };
 }
@@ -111,6 +103,7 @@ export function runScenario(cfg: ScenarioConfig): ScenarioResult {
   const tail = cfg.cls === 'CONTENT' ? 100_000 : 80_000;
   w.clock.runUntil(lastEventT + tail + (cfg.targetMs ?? 0));
   stopControl.cancel();
+  w.opts.onWorld?.(w);
   const endMs = w.clock.now();
   return buildResult(cfg, results, ctl, startMs, endMs, w.opts.cdnMode ?? 'REVALIDATE_ALWAYS', primed);
 }
