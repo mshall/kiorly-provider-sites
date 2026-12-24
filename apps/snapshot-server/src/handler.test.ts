@@ -61,9 +61,12 @@ describe('serves from the snapshot', () => {
 });
 
 describe('host-header tenant resolution', () => {
-  it('no verified host: empty 404 and no store access', async () => {
+  it('no verified host (untrusted ingress): empty 421, never cached, no store access', async () => {
     const { deps, calls } = setup({ host: null });
-    expect((await handle(get(), deps)).status).toBe(404);
+    const r = await handle(get(), deps);
+    expect(r.status).toBe(421);
+    expect(r.body).toBe('');
+    expect(r.headers['cache-control']).toBe('no-store');
     expect(calls.store).toBe(0);
   });
   it('unknown host and mismatching entry are 404', async () => {
@@ -106,7 +109,7 @@ describe('fail closed', () => {
   });
   it('the unconfigured server (reject-all verifier) serves nothing', async () => {
     const { deps } = setup(); deps.verifyHost = () => null;
-    expect((await handle(get(), deps)).status).toBe(404);
+    expect((await handle(get(), deps)).status).toBe(421);
   });
 });
 

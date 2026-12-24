@@ -14,5 +14,8 @@
     "@kiorly/provider-sites-renderer": "0.0.0",
     "@kiorly/provider-sites-revocation": "0.0.0",
     "@kiorly/provider-sites-site-model": "0.0.0"
+  },
+  "devDependencies": {
+    "@kiorly/provider-sites-edge-signer": "0.0.0"
   }
 }
