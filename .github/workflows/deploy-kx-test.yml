@@ -113,5 +113,8 @@ jobs:
       protect: ${{ inputs.protect }}
       protect_bootstrap: ${{ inputs.protect_bootstrap }}
       compat_descriptor: ${{ needs.build.outputs.compat }}
+      # manifest compat of the renderer itself (the release manifest requires these keys for platform-sites; the snapshot keys come from the descriptor above, a disagreeing value is refused).
+      # rendererVersion is the build id of this image (the release tag), declared not verified against a running renderer (UNVERIFIED); other services come from the running manifest.
+      compat_json: ${{ format('{{"platform-sites":{{"appVersion":"{0}","dbSchema":"none","apiContract":"v1","rendererVersion":"{0}","provenance":"declared"}}}}', needs.build.outputs.tag) }}
     secrets:
       AWS_DEPLOY_ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
