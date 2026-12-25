@@ -5,6 +5,9 @@
 #   release=true       (needs push=true) also release it through the shared kx-test release workflow as the compose service `platform-sites`. The service sits behind the compose
 #                      profile `sites`, the Caddy route stays off (KX_SITES_ROUTE=off) and PROVIDER_SITES_ENABLED stays off, so a release serves nobody: DNS, TLS, CORS and the flag are founder gates.
 # The release job needs the workspace change that adds `platform-sites` to deploy.sh and the compose file (workspace PR "sites route"); until it is on workspace main the release fails closed (unknown product).
+#   protect (default true, W415 D-T)  the release runs with `protect` and the REAL compat descriptor of this commit (packages/compat/compat.json): the shared release workflow then refuses, before any
+#                      deploy step, a renderer or publisher change that would break stored snapshots (docs/COMPAT.md). The first adoption on a host without a stored manifest that records the snapshot compat keys
+#                      needs protect_bootstrap=true once (the candidate is still checked). protect=false skips the gate and the image protection (previous behaviour).
 # The launch guard runs first (G19): guard bundle pinned to a Clinic main SHA, no copy in this repository.
 name: Deploy to kx-test
 
@@ -18,6 +21,17 @@ on:
         default: false
       release:
         description: "Also release the pushed image to the kx-test host through the shared release workflow (needs push; route and flag stay off). TEST window from the coordinator required."
+        required: false
+        type: boolean
+        default: false
+
+      protect:
+        description: "With release: protect the running and released images in kx-test/release and enforce the compat descriptor gate (W415, D-T). Default on; false = previous behaviour (no gate)."
+        required: false
+        type: boolean
+        default: true
+      protect_bootstrap:
+        description: "With protect: first adoption only (a running manifest without the snapshot compat keys is adopted, expired images are listed). Use once, then leave off."
         required: false
         type: boolean
         default: false
@@ -43,11 +57,15 @@ jobs:
     timeout-minutes: 30
     outputs:
       tag: ${{ steps.meta.outputs.tag }}
+      compat: ${{ steps.compat.outputs.json }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
       - id: meta
         run: echo "tag=$(git rev-parse --short=8 HEAD)-sites" >> "$GITHUB_OUTPUT"
+      - id: compat
+        name: Compat descriptor of this commit (single line JSON for the shared release workflow, D-T gate)
+        run: echo "json=$(node -e 'process.stdout.write(JSON.stringify(JSON.parse(require("fs").readFileSync("packages/compat/compat.json","utf8"))))')" >> "$GITHUB_OUTPUT"
       - name: Release needs the push (fail early, before any build)
         if: inputs.release && !inputs.push
         run: echo "::error::release=true needs push=true"; exit 1
@@ -89,8 +107,11 @@ jobs:
   release:
     needs: build
     if: inputs.release && inputs.push
-    uses: mshall/kiorly-workspace/.github/workflows/kx-test-release.yml@9ecb475350001bd7ea97e1eee60c5d5cb6b6e4be
+    uses: mshall/kiorly-workspace/.github/workflows/kx-test-release.yml@148671922e6855bd21cd159451f8063956215bfb
     with:
       tags: platform-sites=${{ needs.build.outputs.tag }}
+      protect: ${{ inputs.protect }}
+      protect_bootstrap: ${{ inputs.protect_bootstrap }}
+      compat_descriptor: ${{ needs.build.outputs.compat }}
     secrets:
       AWS_DEPLOY_ROLE_ARN: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
