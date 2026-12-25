@@ -7,7 +7,7 @@
 // readiness, serving, measured revocation propagation, fail-closed on a stalled feed, key rotation without a denial, tamper and cross-tenant denials, spoofed headers, last-known-good.
 // Needs: docker, Node 24, the workspace built (`npm run build`).
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -27,6 +27,9 @@ const NAME = `kx-sites-e2e-${process.pid}`;
 const image = arg('--image') ?? `kx-sites-e2e:${process.pid}`;
 const store = mkdtempSync(join(tmpdir(), 'kx-sites-e2e-'));
 const store2 = mkdtempSync(join(tmpdir(), 'kx-sites-e2e-signed-'));
+// W445: mkdtemp creates 0700 owned by the CI runner user (uid 1001 on GitHub runners), the image runs as `node` (uid 1000) with every capability dropped, so a 0700 store is unreadable and every
+// request answers 503 on a runner (it passed on macOS, where Docker Desktop maps ownership). Synthetic data on a private loopback port: world-readable (0755) is fine; the mounts stay read-only.
+chmodSync(store, 0o755); chmodSync(store2, 0o755);
 const docker = (...a) => execFileSync('docker', a, { stdio: ['ignore', 'pipe', 'pipe'], encoding: 'utf8' });
 const results = [];
 const check = (name, fn) => Promise.resolve().then(fn).then(() => results.push([name, 'PASS']), (e) => results.push([name, `FAIL: ${e.message.split('\n')[0]}`]));
