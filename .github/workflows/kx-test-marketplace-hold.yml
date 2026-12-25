@@ -1,0 +1,128 @@
+# kx-test marketplace hold CALLER (W520). MANUAL ONLY, TEST ONLY. The hold workflow in kiorly-workspace cannot authenticate (the workspace has no deploy-role secret, W512 run 51738363590);
+# this repository already has `AWS_DEPLOY_ROLE_ARN` for the kx-test CI role and its trust names ref main of this repo (W496). So this caller runs the SAME steps as the workspace workflow
+# `kx-test-marketplace-hold.yml` (launch guard, then `gha-kx-test-release.sh --hold|--unhold marketplace`, then the edge check), from a PINNED workspace SHA, through this repo's role. No new role, no trust change.
+#   action=hold     stop the Marketplace (platform-api, platform-jobs) and keep it stopped across releases (release.env key KX_MARKETPLACE_SCALE=0). Prints the UTC time and the latest unhold deadline.
+#   action=unhold   start the Marketplace again at its pinned tag; the edge must answer 200.
+#   action=status   READ ONLY: prints whether the hold key is in the applied release.env and how long ago that release.env was written (the hold age). Use it to see a forgotten hold.
+# Never a scheduled or automatic unhold: a multi-step journey must not lose the hold midway. The operator MUST dispatch `unhold` (restore procedure: docs/DEPLOY.md, section "Marketplace hold caller").
+# Same lock as every release (S3 deploy lock inside the script) and the same concurrency group as `Deploy to kx-test` of this repo, so it never overlaps a deploy started from here. Other products' deploys:
+# check for a running `Deploy to kx-test` in their repositories before dispatching (the S3 lock refuses an overlap, it does not queue it).
+name: kx-test marketplace hold
+
+on:
+  workflow_dispatch:
+    inputs:
+      action:
+        description: "hold = stop the Marketplace and keep it stopped across releases; unhold = start it again; status = read only"
+        required: true
+        type: choice
+        options: [hold, unhold, status]
+      max_hold_minutes:
+        description: "hold only: the window length you commit to (1-60). Printed as the unhold deadline in the log and the summary; nothing unholds by itself."
+        required: false
+        type: string
+        default: "30"
+      marketplace_ready_url:
+        description: "Marketplace readiness URL used to verify the state (hold: must stop answering 200; unhold: must answer 200)"
+        required: false
+        type: string
+        default: "https://api.test.kiorly.com/api/v1/health/ready"
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-kx-test-platform
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: eu-central-1
+  DEPLOY_BUCKET: kx-test-deploy-990597228737
+  SSM_DOCUMENT: kx-test-deploy
+  KX_REGISTRY: 990597228737.dkr.ecr.eu-central-1.amazonaws.com/kx-test
+  # kiorly-workspace main at the time of writing: carries --hold/--unhold in gha-kx-test-release.sh, the S0 smoke handling and the launch guard
+  WORKSPACE_SHA: f7266dccdd0258dcab53f2a28a4fbc59bc78d1a9
+
+jobs:
+  hold:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Validate the inputs and refuse any target that is not TEST
+        env:
+          MAXM: ${{ inputs.max_hold_minutes }}
+          URL: ${{ inputs.marketplace_ready_url }}
+        run: |
+          set -euo pipefail
+          case "$MAXM" in ''|*[!0-9]*) echo "max_hold_minutes must be a whole number" >&2; exit 64;; esac
+          [ "$MAXM" -ge 1 ] && [ "$MAXM" -le 60 ] || { echo "max_hold_minutes must be 1-60" >&2; exit 64; }
+          case "$DEPLOY_BUCKET" in kx-test-*) ;; *) echo "refusing: the deploy bucket is not a kx-test bucket" >&2; exit 64;; esac
+          case "$KX_REGISTRY" in */kx-test) ;; *) echo "refusing: the registry is not the kx-test registry" >&2; exit 64;; esac
+          case "$URL" in https://api.test.kiorly.com/*) ;; *) echo "refusing: the readiness URL is not the TEST Marketplace host" >&2; exit 64;; esac
+
+      - name: Checkout workspace scripts (pinned)
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          repository: mshall/kiorly-workspace
+          ref: ${{ env.WORKSPACE_SHA }}
+          path: workspace
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with: { node-version: 26 }
+
+      - name: Launch block (fail closed, V20 G19/G20)
+        run: node workspace/scripts/launch-block/launch-guard.mjs --target kx-test:release-host --repo kiorly-workspace --sha "$WORKSPACE_SHA" --resources "$DEPLOY_BUCKET $SSM_DOCUMENT $KX_REGISTRY"
+
+      - name: Mask the account id in every log line
+        run: echo "::add-mask::${KX_REGISTRY%%.*}"
+
+      - name: Configure AWS (OIDC)
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6
+        with:
+          role-to-assume: ${{ secrets.AWS_DEPLOY_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Hold state of the applied release.env (read only)
+        if: inputs.action == 'status'
+        run: |
+          set -euo pipefail
+          aws s3 cp "s3://${DEPLOY_BUCKET}/releases/current/release.env" "$RUNNER_TEMP/release.env" --only-show-errors
+          lm="$(aws s3api head-object --bucket "$DEPLOY_BUCKET" --key releases/current/release.env --query LastModified --output text)"
+          now="$(date -u +%s)"; then_s="$(date -u -d "$lm" +%s)"; age=$(( (now - then_s) / 60 ))
+          if grep -q '^KX_MARKETPLACE_SCALE=0' "$RUNNER_TEMP/release.env"; then st="HELD"; else st="NOT HELD"; fi
+          echo "Marketplace hold: $st; applied release.env written ${age} minutes ago ($lm)"
+          { echo "### kx-test Marketplace hold status"; echo "- state: **$st**"; echo "- applied release.env age: ${age} min"; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Apply the ${{ inputs.action }} release to the kx-test host
+        if: inputs.action != 'status'
+        working-directory: workspace
+        env:
+          ACTION: ${{ inputs.action }}
+          MAXM: ${{ inputs.max_hold_minutes }}
+        run: |
+          set -euo pipefail
+          case "$ACTION" in hold|unhold) ;; *) echo "bad action" >&2; exit 64;; esac
+          if [ "$ACTION" = hold ]; then
+            start="$(date -u +%Y-%m-%dT%H:%M:%SZ)"; dl="$(date -u -d "+${MAXM} minutes" +%Y-%m-%dT%H:%M:%SZ)"
+            echo "HOLD START ${start}; unhold deadline ${dl} (dispatch action=unhold; nothing unholds by itself)"
+            { echo "### kx-test Marketplace hold"; echo "- start: ${start}"; echo "- unhold deadline: **${dl}**"; echo "- restore: dispatch this workflow with action=unhold"; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          bash infra/tofu/deploy/scripts/gha-kx-test-release.sh "--$ACTION" marketplace
+
+      - name: "Verify the state on the edge (hold = not 200, unhold = 200)"
+        if: inputs.action != 'status'
+        env:
+          ACTION: ${{ inputs.action }}
+          URL: ${{ inputs.marketplace_ready_url }}
+        run: |
+          set -euo pipefail
+          for i in $(seq 1 36); do
+            code="$(curl -sS -o /dev/null -w '%{http_code}' -m 20 "$URL" || echo 000)"
+            if [ "$ACTION" = hold ] && [ "$code" != 200 ]; then echo "S0 in effect: the readiness URL answers $code"; exit 0; fi
+            if [ "$ACTION" = unhold ] && [ "$code" = 200 ]; then echo "Marketplace back: the readiness URL answers 200"; exit 0; fi
+            echo "waiting ($i/36): the readiness URL -> $code"; sleep 10
+          done
+          echo "::error::state not reached after the $ACTION release" >&2; exit 1
