@@ -30,7 +30,21 @@ Without a configured store `/readyz` answers 503 and every site request fails cl
 | `push=true` | also push the same image to the existing ECR repository `kx-test/platform` as `<sha8>-sites` (same registry and OIDC role as the sibling products). |
 | `release=true` (needs `push`) | also release through the shared `kx-test-release` workflow as the compose service `platform-sites`. Needs the workspace change that adds the service. The route and the flag stay off. |
 
-The launch guard runs first with the target `kx-test:provider-sites`. A TEST window is granted by the coordinator. Rollback of a release: set `KX_SITES_ROUTE=off` on the caddy container (instant, nothing is served), then release an older `<sha8>-sites` tag through the shared release workflow, or drop the `sites` profile from the host release.
+The launch guard runs first with the target `kx-test:provider-sites`. A TEST window is granted by the coordinator.
+
+### Release preflight and protected-image rollback (Q-614, 29 Dec 2026)
+
+The shared release workflow checks out the workspace deploy scripts from `kiorly-workspace` `main` (`workspace_ref` default), so the pinned-image preflight in `deploy.sh` and `kx-release-protect.sh pre` applies to this repository's `release=true` runs without a workflow pin change. It is read-only, runs before anything is uploaded, protected or promoted, and refuses (exit **67**) when an image pinned in the running/target `release.env` is missing from its build repository, resolves to another digest than the release manifest recorded, or cannot be verified (fail closed). The refusal names the release manifest and the exact `ecr-protect.sh restore --manifest` command. It does not restore automatically.
+
+Live state measured 29 Dec 2026 (Q-448 F5): the host `release.env` pins `PLATFORM_SITES_TAG=3cb372dc-sites`; that tag has expired from `kx-test/platform` (newest-15 retention); the protected copy is `kx-test/release@sha256:80631e8e1438…` (`deployed-platform-sites` / `candidate-platform-sites`), recorded in `releases/manifests/test/latest.json`. The TEST host still runs from its cached image; a fresh host or a rollback release cannot pull the expired pin.
+
+Rollback of a release, in order:
+1. **Instant off:** `KX_SITES_ROUTE=off` and recreate caddy (nothing is served). Stop the image by releasing without `PLATFORM_SITES_TAG` if it should not run.
+2. **Restore the pinned build tag from the protected copy first** (only needed when the preflight says the pin is missing or moved). On a `kiorly-workspace` checkout: download the target release manifest named by the refusal (`aws s3 cp s3://<deploy bucket>/releases/manifests/test/<release-id>.json /tmp/kx-release-manifest.json`; `latest.json` records the live `3cb372dc-sites` pin) and run `infra/tofu/deploy/scripts/ecr-protect.sh restore --manifest /tmp/kx-release-manifest.json` with `docker buildx` and an ECR login (`aws ecr get-login-password --region eu-central-1 | docker login --username AWS --password-stdin <registry-host>`). `restore` re-creates the build tag at the identical digest or refuses (exit 70 on a digest change, exit 1 when the protected image is missing).
+3. **Roll back:** `infra/tofu/deploy/scripts/deploy.sh test --rollback` from a `kiorly-workspace` checkout (the preflight checks `releases/previous/release.env` against the previous release manifest BEFORE `releases/current` is promoted), or release the older `<sha8>-sites` tag through `Deploy to kx-test` with `release=true`. Re-running the refused command after the restore also works.
+4. **Full origin revert** is a workspace change: remove `kiorly.sites` from `services` and apply (validated read-only by Q-448: 0 add, 2 change, 4 destroy); the Clinic `provider-sites` stack rollback and the `/kx/test/sites` secret deletion are in `kiorly-clinic` `_docs/provider-domains/FOUNDER_APPLY_COMMANDS.md`.
+
+The first-adoption `protect_bootstrap=true` run skips the target-release preflight so expired running images are listed rather than fatal (W415); a rollback does not honour bootstrap. Full design and offline evidence: `kiorly-workspace` `infra/tofu/deploy/docs/PROTECTED_IMAGE_DEPLOY_PREFLIGHT_DESIGN.md` and `infra/tofu/docs/IMAGE_RETENTION_ROLLBACK.md`.
 
 ## Rollout order (recorded by W248; unchanged)
 1. Renderer and `snapshot-server` carrying the `theme` and `business` fields (this repo, PR 21, merged) go first. The snapshot schema is closed: a consumer built before PR 21 refuses a snapshot that has either field.
