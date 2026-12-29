@@ -44,7 +44,7 @@ Rollback of a release, in order:
 3. **Roll back:** `infra/tofu/deploy/scripts/deploy.sh test --rollback` from a `kiorly-workspace` checkout (the preflight checks `releases/previous/release.env` against the previous release manifest BEFORE `releases/current` is promoted), or release the older `<sha8>-sites` tag through `Deploy to kx-test` with `release=true`. Re-running the refused command after the restore also works.
 4. **Full origin revert** is a workspace change: remove `kiorly.sites` from `services` and apply (validated read-only by Q-448: 0 add, 2 change, 4 destroy); the Clinic `provider-sites` stack rollback and the `/kx/test/sites` secret deletion are in `kiorly-clinic` `_docs/provider-domains/FOUNDER_APPLY_COMMANDS.md`.
 
-The first-adoption `protect_bootstrap=true` run skips the target-release preflight so expired running images are listed rather than fatal (W415); a rollback does not honour bootstrap. Full design and offline evidence: `kiorly-workspace` `infra/tofu/deploy/docs/PROTECTED_IMAGE_DEPLOY_PREFLIGHT_DESIGN.md` and `infra/tofu/docs/IMAGE_RETENTION_ROLLBACK.md`.
+The first-adoption `protect_bootstrap=true` run (with `protect=true`) skips the target-release preflight so expired running images are listed rather than fatal (W415); without protect it does not skip, and a rollback never honours bootstrap. Full design and offline evidence: `kiorly-workspace` `infra/tofu/deploy/docs/PROTECTED_IMAGE_DEPLOY_PREFLIGHT_DESIGN.md` and `infra/tofu/docs/IMAGE_RETENTION_ROLLBACK.md`.
 
 ## Rollout order (recorded by W248; unchanged)
 1. Renderer and `snapshot-server` carrying the `theme` and `business` fields (this repo, PR 21, merged) go first. The snapshot schema is closed: a consumer built before PR 21 refuses a snapshot that has either field.
