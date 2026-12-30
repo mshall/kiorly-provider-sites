@@ -8,6 +8,9 @@
 #   protect (default true, W415 D-T)  the release runs with `protect` and the REAL compat descriptor of this commit (packages/compat/compat.json): the shared release workflow then refuses, before any
 #                      deploy step, a renderer or publisher change that would break stored snapshots (docs/COMPAT.md). The first adoption on a host without a stored manifest that records the snapshot compat keys
 #                      needs protect_bootstrap=true once (the candidate is still checked). protect=false skips the gate and the image protection (previous behaviour).
+#   release preflight (Q-614)  the shared release workflow runs the workspace main deploy scripts: a pinned image that is missing from its build repository (e.g. an expired
+#                      `<sha8>-sites` tag) or moved from the release manifest digest is refused (exit 67) before upload/protect/promotion, naming the release manifest and
+#                      `ecr-protect.sh restore --manifest`; it does not restore automatically. See docs/DEPLOY.md "Release preflight and protected-image rollback".
 # The launch guard runs first (G19): guard bundle pinned to a Clinic main SHA, no copy in this repository.
 name: Deploy to kx-test
 
